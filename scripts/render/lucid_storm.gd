@@ -103,6 +103,13 @@ var focus_r := 0.0
 ## Flashes a second between bursts (and the extra at a burst's peak).
 var lam_base := 1.0 / 75.0
 var lam_burst := 1.0 / 12.0
+## The share of flashes that go to ground (the rest stay in the cloud), and
+## the chance an intracloud flash within 8 km shows its channels under the
+## base. A night city storm: about 1 in 4 to ground (a typical storm's
+## IC:CG ratio of ~3); a level can raise them (the Field's supercell, seen
+## from its rain-free base, where the channels show).
+var cg_share := 0.25
+var ic_bolt := 0.3
 
 var _t := 0.0
 var _dt := 0.0
@@ -166,7 +173,7 @@ func update(delta: float, cam: Vector3) -> void:
 	if _t > _next_ok and _rng.randf() < lam * delta:
 		var lo := lerpf(5000.0, 1500.0, intensity)
 		var hi := lerpf(14000.0, 7000.0, intensity)
-		var cg := _rng.randf() < 0.25
+		var cg := _rng.randf() < cg_share
 		var dist := exp(lerpf(log(lo), log(hi), _rng.randf()))
 		var az := _rng.randf() * TAU
 		if focus.is_finite():
@@ -181,7 +188,7 @@ func update(delta: float, cam: Vector3) -> void:
 		# it); one in six of those to a tall tower's rod 1.5-6 km off; an
 		# intracloud flash within 8 km now and then shows its spider
 		# channels along the base.
-		var bolt := (dist < 7000.0 and _rng.randf() < 0.85) if cg else (dist < 8000.0 and _rng.randf() < 0.3)
+		var bolt := (dist < 7000.0 and _rng.randf() < 0.85) if cg else (dist < 8000.0 and _rng.randf() < ic_bolt)
 		var rod := Vector3.INF
 		if cg and bolt and _rng.randf() < 0.17:
 			rod = _pick_tower(1500.0, 6000.0)

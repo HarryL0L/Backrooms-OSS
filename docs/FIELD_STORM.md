@@ -241,10 +241,15 @@ takes their mean colour, under them the thatch.
 
 The Blue Hour's lightning, unchanged in its physics, now with a `driven`
 mode (the level sets the rain, wind and intensity), a `focus` (flashes
-round the storm's core and base, 4.5 km round the point between the
-mesocyclone and the core) and its rates as properties: a flash every ~16 s
-(supercells flash tens of times a minute, most of them in the cloud,
-MacGorman & Rust 1998), more as a band comes. Its base is 1.2 km over the
+round the forward flank, 2.6 km round a point 60% of the way to the
+mesocyclone, so 1-5 km off) and its rates as properties: a flash every
+~10 s (supercells flash tens of times a minute, most of them in the cloud,
+MacGorman & Rust 1998), more as a band comes. Seen from ahead of the storm
+under its rain-free base, 45% go to ground (`cg_share`) and 60% of cloud
+flashes show their channels under the base (`ic_bolt`), so a bolt shows
+every ~15 s. (First tuned round the core ~7 km off with the Blue Hour's
+1-in-4 to ground, a bolt showed about once in 75 s and players saw no
+lightning at all.) Its base is 1.2 km over the
 Field. By day a flash's lit patch of cloud (~20 cd/m2) is a tenth of the
 base's own light, so cloud flashes are a faint flicker in the core; a bolt's
 channel (thousands of cd/m2) shows plainly against the dark core. A near

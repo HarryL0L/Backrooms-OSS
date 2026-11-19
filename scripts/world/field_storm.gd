@@ -131,21 +131,30 @@ func setup(p_seed: int, noise: Texture2D, p_low: bool) -> void:
 	top_level = true
 	global_transform = Transform3D.IDENTITY
 	cam = Lucid.Camera.new()
-	# A phone's daylight program, aiming a little under mid grey: a storm
-	# should look dark, and the bright horizon must not burn out.
-	cam.compensation = -0.2
-	cam.headroom = 2.5
+	# A phone's daylight program aimed at the field, not the sky: the
+	# storm still reads dark (its light is ~1/50 of a sunny day's), but the
+	# sunlit gap under the base may go 4 stops over and burn to white, as
+	# it does in a photo or to the eye. (Holding it 2.5 stops over left the
+	# field and the base ~2 stops under, close to black.)
+	cam.compensation = 0.3
+	cam.headroom = 4.0
 	band_rate = _rng.randf_range(30.0, 45.0)
 	lightning = LucidStorm.new()
 	lightning.name = "Lightning"
 	add_child(lightning)
 	lightning.setup(p_seed, FieldLevel.FIELD_Y, low)
 	lightning.driven = true
-	lightning.focus_r = 4500.0
-	# A supercell flashes far more than the Blue Hour's storm: a visible
-	# flash every ~15 s, more as a band comes over.
-	lightning.lam_base = 1.0 / 16.0
-	lightning.lam_burst = 1.0 / 8.0
+	lightning.focus_r = 2600.0
+	# A supercell flashes far more than the Blue Hour's storm: a flash every
+	# ~10 s, more as a band comes over. Seen from ahead of it, under its
+	# rain-free base and the forward flank, about half go to ground and most
+	# cloud flashes show their channels under the base, so a bolt shows
+	# every ~15 s (before, flashes centred ~7 km off in the core's rain
+	# showed a bolt about once in 75 s, and players saw none).
+	lightning.lam_base = 1.0 / 10.0
+	lightning.lam_burst = 1.0 / 6.0
+	lightning.cg_share = 0.45
+	lightning.ic_bolt = 0.6
 	lightning.thunder.connect(_thunder)
 	lightning.set_bolt_colours(Color(1.25, 1.0, 1.3), Color(0.82, 0.84, 0.92))
 	_flash = DirectionalLight3D.new()
@@ -289,7 +298,8 @@ func update(delta: float, camera: Camera3D, env: Environment) -> void:
 	lightning.rate = rain_here
 	lightning.wind = wind_here
 	lightning.intensity = clampf(rain_at(anchor + _band_n * 1500.0) / 30.0, 0.0, 1.0)
-	lightning.focus = anchor + (MESO + CORE) * 0.5 + DRIFT_DIR * DRIFT_AMP * sin(TAU * t / DRIFT_PERIOD)
+	# Round the forward flank, between you and the mesocyclone: 1-5 km off.
+	lightning.focus = anchor + MESO * 0.6 + DRIFT_DIR * DRIFT_AMP * 0.5 * sin(TAU * t / DRIFT_PERIOD)
 	lightning.update(delta, eye)
 	_expose(delta, camera)
 	var sig := LucidRain.sigma(rain_here)
