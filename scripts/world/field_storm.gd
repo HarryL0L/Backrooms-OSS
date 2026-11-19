@@ -155,6 +155,7 @@ func setup(p_seed: int, noise: Texture2D, p_low: bool) -> void:
 	lightning.lam_burst = 1.0 / 6.0
 	lightning.cg_share = 0.45
 	lightning.ic_bolt = 0.6
+	lightning.scud = 0.0
 	lightning.thunder.connect(_thunder)
 	lightning.set_bolt_colours(Color(1.25, 1.0, 1.3), Color(0.82, 0.84, 0.92))
 	_flash = DirectionalLight3D.new()

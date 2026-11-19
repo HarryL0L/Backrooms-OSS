@@ -109,6 +109,10 @@ var lam_burst := 1.0 / 12.0
 ## IC:CG ratio of ~3); a level can raise them (the Field's supercell, seen
 ## from its rain-free base, where the channels show).
 var cg_share := 0.25
+## The city's scud (SCUD) under the base: 1 in the Blue Hour; 0 where the
+## level draws its own low cloud (the Field's sky), or the city's dense
+## 200-430 m layer, unseen there, hides every bolt above ~200 m a few km off.
+var scud := 1.0
 var ic_bolt := 0.3
 
 var _t := 0.0
@@ -513,7 +517,7 @@ func channel() -> Array:
 func _push() -> void:
 	var rs := RenderingServer
 	rs.global_shader_parameter_set("lucid_cloud", Vector4(ground_y + CLOUD_BASE, cover, CLOUD_SIGMA, MIST_H))
-	rs.global_shader_parameter_set("lucid_scud", Vector4(ground_y + SCUD.x, ground_y + SCUD.y, SCUD.z, SCUD.w * cover))
+	rs.global_shader_parameter_set("lucid_scud", Vector4(ground_y + SCUD.x, ground_y + SCUD.y, SCUD.z, SCUD.w * cover * scud))
 	# The air round a lit channel (lucid_bolt_sky): its ends from the
 	# camera and its light per metre.
 	rs.global_shader_parameter_set("lucid_bolt_a", _line_a if _bolt.visible else Vector4.ZERO)

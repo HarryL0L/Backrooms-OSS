@@ -249,7 +249,9 @@ under its rain-free base, 45% go to ground (`cg_share`) and 60% of cloud
 flashes show their channels under the base (`ic_bolt`), so a bolt shows
 every ~15 s. (First tuned round the core ~7 km off with the Blue Hour's
 1-in-4 to ground, a bolt showed about once in 75 s and players saw no
-lightning at all.) Its base is 1.2 km over the
+lightning at all; the Blue Hour's dense 200-430 m scud, unseen in the
+Field but still in the bolt's air, also hid every channel above ~200 m a
+few km off, so the Field sets `scud` to 0.) Its base is 1.2 km over the
 Field. By day a flash's lit patch of cloud (~20 cd/m2) is a tenth of the
 base's own light, so cloud flashes are a faint flicker in the core; a bolt's
 channel (thousands of cd/m2) shows plainly against the dark core. A near
