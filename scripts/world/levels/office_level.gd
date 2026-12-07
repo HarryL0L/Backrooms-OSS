@@ -27,6 +27,10 @@ const TEX := "res://assets/levels/office/textures"
 const AUD := "res://assets/levels/office/audio/"
 const OFFICE_SHADER := "res://assets/levels/office/office_lit.gdshader"
 const OFFICE_SHADER_CUTOUT := "res://assets/levels/office/office_lit_cutout.gdshader"
+## The furniture pieces the kits are made of (one mesh each, atlas UVs):
+## the level's own chair and monitor are these too.
+const FURNITURE := "res://assets/levels/office/office_furniture.glb"
+const FURNITURE_SURF := {"texture": "furniture", "roughness": 1.0, "specular": 0.4, "normal_depth": 0.8}
 
 ## Sizes (m), as tools/blender/levels/office.py (Blender x east, y north).
 const CEIL := 2.7432
@@ -113,6 +117,7 @@ var _chair_from := Vector3.ZERO
 var _chair_to := Vector3.ZERO
 var _chair_audio: AudioStreamPlayer3D
 var _monitor_mats: Array[ShaderMaterial] = []
+var _pieces := {}
 var _screen: MeshInstance3D
 var _screen_mat: StandardMaterial3D
 var _screen_light: OmniLight3D
@@ -156,16 +161,13 @@ func build(p_seed: int) -> void:
 		"wall_paint": {"texture": "wall_paint", "scale": 0.5, "roughness": 1.0, "specular": 0.3, "normal_depth": 0.4},
 		"panel_fabric": {"texture": "panel_fabric", "scale": 2.0, "roughness": 1.0, "specular": 0.2},
 		"laminate": {"texture": "laminate", "scale": 0.8, "roughness": 0.8, "specular": 0.45, "normal_depth": 0.3},
+		# Chairs, monitors, pedestals, files, the copier...: one atlas
+		# (tools/blender/levels/office_furniture.py).
+		"furniture": FURNITURE_SURF,
 		"blinds": {"texture": "blinds", "scale": 1.0, "roughness": 0.7, "specular": 0.35},
 		"base": {"color": _c(0.05, 0.05, 0.05), "roughness": 0.8},
 		"panel_trim": {"color": _c(0.30, 0.30, 0.29), "roughness": 0.5},
-		"desk_metal": {"color": _c(0.10, 0.10, 0.10), "roughness": 0.5, "metallic": 0.3},
-		"pedestal": {"color": _c(0.33, 0.32, 0.30), "roughness": 0.5},
-		"monitor": {"color": _c(0.025, 0.025, 0.027), "roughness": 0.35, "specular": 0.5},
 		"screen": {"color": _c(0.012, 0.012, 0.014), "roughness": 0.1, "specular": 0.6},
-		"keyboard": {"color": _c(0.03, 0.03, 0.03), "roughness": 0.6},
-		"chair_fabric": {"color": _c(0.035, 0.035, 0.04), "roughness": 1.0},
-		"chair_base": {"color": _c(0.04, 0.04, 0.04), "roughness": 0.4},
 		"troffer_frame": {"color": _c(0.80, 0.80, 0.78), "roughness": 0.5},
 		"grille": {"color": _c(0.80, 0.80, 0.78), "roughness": 0.5},
 		"grille_dark": {"color": _c(0.02, 0.02, 0.02), "roughness": 0.9},
@@ -181,9 +183,6 @@ func build(p_seed: int) -> void:
 		"sill": {"color": _c(0.45, 0.44, 0.42), "roughness": 0.4},
 		"convector": {"color": _c(0.52, 0.50, 0.46), "roughness": 0.5},
 		"convector_grille": {"color": _c(0.03, 0.03, 0.03), "roughness": 0.7},
-		"cabinet": {"color": _c(0.33, 0.32, 0.30), "roughness": 0.5, "metallic": 0.2},
-		"copier": {"color": _c(0.55, 0.54, 0.51), "roughness": 0.5},
-		"copier_dark": {"color": _c(0.05, 0.05, 0.05), "roughness": 0.5},
 		"paper": {"color": _c(0.80, 0.80, 0.78), "roughness": 0.9},
 		"floor_box": {"color": _c(0.30, 0.29, 0.27), "roughness": 0.4, "metallic": 0.7},
 		"concrete": {"color": _c(0.35, 0.34, 0.32), "roughness": 0.9},
@@ -191,8 +190,6 @@ func build(p_seed: int) -> void:
 		"stair_steel": {"color": _c(0.12, 0.12, 0.12), "roughness": 0.6, "metallic": 0.4},
 		"sign_plate": {"color": _c(0.08, 0.08, 0.09), "roughness": 0.5},
 		"sprinkler": {"color": _c(0.85, 0.84, 0.80), "roughness": 0.4, "metallic": 0.5},
-		"bin": {"color": _c(0.06, 0.06, 0.06), "roughness": 0.6},
-		"bin_blue": {"color": _c(0.02, 0.06, 0.16), "roughness": 0.6},
 		"lamp_night": {"texture": "lens", "emit": LENS_EMIT, "roughness": 0.3},
 		"wallpack": {"color": Color(1, 1, 1), "emit": WALLPACK_EMIT},
 	}
@@ -329,35 +326,28 @@ func _mesh(mesh: Mesh, mat: Material, parent: Node3D) -> MeshInstance3D:
 	return mi
 
 
-## The task chair that rolls: the kit's chair (24 in five-star base, gas
-## lift, 19 in seat), as boxes. Godot space, facing +Z... built to match the
-## Blender chair (its front is Blender +y = Godot -Z).
+## The task chair that rolls: the kits' chair (office_furniture.glb; its
+## front is Blender +y = Godot -Z, as in the kits).
 func _build_chair() -> void:
 	_chair = Node3D.new()
 	add_child(_chair)
-	var fabric := flat_material({"color": _c(0.035, 0.035, 0.04), "roughness": 1.0})
-	var base := flat_material({"color": _c(0.04, 0.04, 0.04), "roughness": 0.4, "specular": 0.5})
-	_chair_mats = [fabric, base]
-	var parts: Array = []
-	for i in 5:
-		var a := i * TAU / 5.0
-		var d := Vector3(cos(a), 0, -sin(a))
-		parts.append([Vector3(0.30, 0.03, 0.04), Transform3D(Basis(Vector3.UP, a), d * 0.15 + Vector3(0, 0.07, 0))])
-		parts.append([Vector3(0.04, 0.045, 0.03), Transform3D(Basis(Vector3.UP, a), d * 0.30 + Vector3(0, 0.0225, 0))])
-	parts.append([Vector3(0.05, 0.36, 0.05), Transform3D(Basis(), Vector3(0, 0.24, 0))])
-	parts.append([Vector3(0.2, 0.05, 0.22), Transform3D(Basis(), Vector3(0, 0.405, 0))])
-	parts.append([Vector3(0.06, 0.32, 0.035), Transform3D(Basis(Vector3.RIGHT, 0.1), Vector3(0, 0.56, 0.25))])
-	for s in [-1.0, 1.0]:
-		parts.append([Vector3(0.03, 0.2, 0.05), Transform3D(Basis(), Vector3(s * 0.27, 0.56, 0.02))])
-		parts.append([Vector3(0.07, 0.025, 0.25), Transform3D(Basis(), Vector3(s * 0.27, 0.67, 0.0))])
-	_mesh(_boxes(parts), base, _chair)
-	var cushions := [[Vector3(0.50, 0.08, 0.48), Transform3D(Basis(), Vector3(0, 0.47, -0.02))],
-			[Vector3(0.46, 0.52, 0.07), Transform3D(Basis(Vector3.RIGHT, 0.14), Vector3(0, 0.86, 0.29))]]
-	_mesh(_boxes(cushions), fabric, _chair)
+	var mat := flat_material(FURNITURE_SURF, Color(0.5, 0.5, 0.5), Vector4.ZERO, TEX)
+	_chair_mats = [mat]
+	_mesh(_piece("chair"), mat, _chair)
 	_chair.global_transform = Transform3D(Basis(Vector3.UP, CHAIR_AT.z), _g(Vector2(CHAIR_AT.x, CHAIR_AT.y)))
 	_chair_from = _chair.global_position
 	# Out through the workstation's opening into the spine aisle.
 	_chair_to = _g(Vector2(22.95, 10.75))
+
+
+## A furniture piece's mesh from office_furniture.glb, by name.
+func _piece(piece_name: String) -> Mesh:
+	if _pieces.is_empty():
+		var inst: Node = (load(FURNITURE) as PackedScene).instantiate()
+		for n in inst.find_children("*", "MeshInstance3D", true, false):
+			_pieces[String(n.name)] = (n as MeshInstance3D).mesh
+		inst.free()
+	return _pieces.get(piece_name)
 
 
 ## The monitor that wakes (the kit's 24 in monitor) with its screen.
@@ -365,12 +355,15 @@ func _build_monitor() -> void:
 	var root := Node3D.new()
 	add_child(root)
 	root.global_transform = Transform3D(Basis(Vector3.UP, MONITOR_AT.z), _g(Vector2(MONITOR_AT.x, MONITOR_AT.y), DESK_H))
-	var body := flat_material({"color": _c(0.025, 0.025, 0.027), "roughness": 0.35, "specular": 0.5})
-	_monitor_mats = [body]
-	# (Blender +y is Godot -Z: the screen faces -Z here)
-	_mesh(_boxes([[Vector3(0.22, 0.015, 0.18), Transform3D(Basis(), Vector3(0, 0.0075, 0))],
-			[Vector3(0.05, 0.30, 0.025), Transform3D(Basis(), Vector3(0, 0.16, 0.045))],
-			[Vector3(0.541, 0.323, 0.035), Transform3D(Basis(), Vector3(0, 0.36, 0.02))]]), body, root)
+	var body := flat_material(FURNITURE_SURF, Color(0.5, 0.5, 0.5), Vector4.ZERO, TEX)
+	var glass := flat_material({"color": _c(0.012, 0.012, 0.014), "roughness": 0.1, "specular": 0.6})
+	_monitor_mats = [body, glass]
+	# The kits' monitor (Blender +y is Godot -Z: the screen faces -Z here).
+	var mesh := _piece("monitor")
+	var mi := _mesh(mesh, null, root)
+	for i in mesh.get_surface_count():
+		var sm := mesh.surface_get_material(i)
+		mi.set_surface_override_material(i, glass if sm and sm.resource_name.begins_with("screen") else body)
 	_screen_mat = StandardMaterial3D.new()
 	_screen_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	var grad := GradientTexture2D.new()
@@ -1020,6 +1013,12 @@ func shots() -> Array:
 			_chair.global_position = _chair_from.lerp(_chair_to, 0.6)
 			_chair.rotation.y = CHAIR_AT.z + 0.5},
 		{"name": "exit", "transform": _view(Vector2(5.5, 14.2), 102.0, 0.05), "call": all_on},
+		# Close-ups of the furniture: a workstation from its opening, a task
+		# chair, the lateral files along the spine, the copier.
+		{"name": "desk_close", "transform": _view(Vector2(4.57, 7.45), 180.0, -0.42), "call": all_on},
+		{"name": "chair_close", "transform": _view(Vector2(4.57, 1.75), 0.0, -0.5), "call": all_on},
+		{"name": "cabinets", "transform": _view(Vector2(9.7, 8.05), 103.0, -0.25), "call": all_on},
+		{"name": "copier", "transform": _view(Vector2(23.45, 10.55), 150.0, -0.32), "call": all_on},
 	]
 
 

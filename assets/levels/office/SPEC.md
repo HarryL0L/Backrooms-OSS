@@ -69,7 +69,9 @@ LICENSE.md).
 | Workstation | 8 x 8 ft cubes; spine panel 65 in (1.65 m), side and return panels 53 in (1.35 m), 3 in thick; 36 in opening | panel heights 53-54 in (seated privacy) and 65 in (standard) https://www.officefurniture2go.com/answers/cubicles-workstations/what-panel-heights-are-available-for-cubicles.html |
 | Worksurface | 29 in (0.737 m) high, 30 in deep, 24 in return | fixed-height desks 29-30 in https://www.officefurniture2go.com/guides/pdfs/OF2go_Straight_Desks_Top10_QA.pdf ; UBC: 29 in is above elbow height for nearly all users https://hr.ubc.ca/sites/default/files/2020-09/Height%20Adjustable%20Desks%20Purchasing%20Guidelines%201_2.pdf |
 | Mobile pedestal | 15 x 22 x 27.5 in | typical box/box/file pedestal catalogue size |
-| Task chair | 26 in five-star base, 19 in seat height, ~1 m back | BIFMA X5.1 class task chair, typical catalogue values |
+| Task chair | 26 in five-star base, seat 19.5 x 19 in with its top at 0.49 m, arms at 0.66 m, back to ~1.07 m | BIFMA X5.1 class task chair, typical catalogue values |
+| Copier | 620 x 700 mm floor-standing A3 multifunction, 1.16 m to the top of its feeder, four paper drawers | typical A3 MFP catalogue sizes (e.g. 585-620 mm wide, 1.1-1.2 m high with feeder) |
+| Desk phone | 200 x 210 mm, sloped | typical VoIP desk set |
 | Monitor | 24 in 16:9 (0.53 x 0.30 m active) | standard panel size |
 | Lateral file | 36 x 18 x 40 in (3-drawer) | typical catalogue size |
 | Exit sign | 12 x 7.5 in housing, EXIT in 6 in letters, 3/4 in stroke; red LED letters ~300 cd/m2 | IBC 1013.6.1 letter height and stroke (via https://Parks.ColoradoSprings.gov/system/files/2023-07/2021_ifc_exit_signs_emergency_lighting_final_0.pdf and CA Title 8 3216 https://www.dir.ca.gov/Title8/3216.html); luminance an estimate |
@@ -79,6 +81,46 @@ LICENSE.md).
 | Mini blinds | 1 in slats | standard commercial horizontal blinds |
 | Albedos (linear) | carpet 0.06-0.08, ceiling tile 0.80 (LR 0.80+ for mineral fibre), wall 0.60, panel fabric 0.13, laminate 0.37 | manufacturers' light reflectance values (ceiling tiles LR 0.80-0.90; dark commercial carpet LRV 5-10 %); docs/LUCID.md albedo table |
 | Chair rolling | v0 0.95 m/s, deceleration ~0.35 m/s2 (caster rolling resistance on carpet ~0.035) | estimate from rolling-resistance coefficients of small casters on carpet |
+
+## Furniture
+
+`tools/blender/levels/office_furniture.py` makes every repeated piece once,
+at the sizes above, origin on the floor, front +y, and bakes all of them
+into one 1024 px atlas (`textures/furniture_diff/nor/rough.jpg`: base
+colour with the piece's own ambient occlusion, normal at 512, roughness at
+256) and one GLB of shared meshes (`office_furniture.glb`). `office.py`
+places those meshes into the two kits (so they take part in the light
+bake; the kits keep their atlas UVs and smooth normals, and their lightmap
+islands follow the atlas islands), all under one material, `furniture`.
+
+| Piece | Triangles | Made from |
+| --- | --- | --- |
+| mobile pedestal | 62 | Poly Haven `metal_office_desk` (CC0 photoscan): its east pedestal baked high-to-low onto a box stand-in |
+| task chair | 566 | modelled; ambientCG Fabric031 seat and back, Plastic012B base, Metal027 mechanism |
+| 24 in monitor | 144 | modelled; Plastic012B; its screen is the kits' `screen` |
+| keyboard, desk phone | 10, 54 | modelled; Plastic012B; key / keypad decals drawn by the script |
+| waste baskets (black, blue) | 96 | modelled; Plastic012B |
+| mug | 86 | modelled |
+| lateral file | 192 | modelled; Metal027 (putty) |
+| copier, printer on its stand, recycling tote | 722, 326, 224 | modelled; Plastic018A / Plastic012B / Metal027; panel decals drawn by the script |
+
+The panel system (fabric panels with trim caps and dark base raceways,
+laminate worksurfaces with black T-mould edges, the return's end leg) is
+built in `office.py` with the kits' own tiling textures. Positions come
+from the same random sequence as before (the dressing added later, phones
+and the mugs' turn, draws from a second one), so the layout is unchanged.
+The level's own chair (it rolls) and monitor (it wakes) are the same
+meshes, loaded from the GLB.
+
+Lightmap UVs: `office_furniture.patch_kit()` also replaces level_kit's
+packing for this level. level_kit packs with a margin scaled to the
+islands, which on the kits' thousands of small islands left ~1-5% of the
+map in use (the shell at ~20 cm a texel, and furniture islands smaller
+than a texel, which baked black or borrowed a neighbour's light). Here the
+margin is two texels of the map, islands under three texels are grown,
+and the east kit, which the packer leaves small, is scaled up and packed
+again: the west kit now uses 29% of its map, the east 13%. The lightmaps
+are re-saved at full PNG compression (same pixels).
 
 ## Light (L.U.C.I.D.)
 
@@ -151,28 +193,37 @@ when possible (the Crawlspace already carries CC0 recordings of a
 fluorescent hum and a starter that would fit). Reverb: room 0.45, damp 0.8,
 wet 0.16 (carpet, mineral tile, fabric panels: a dead room).
 
-## Budget (harness, mobile renderer, 1280 x 720)
+## Budget (harness, mobile renderer)
 
-| | Medium (preset 2) | Realistic (preset 5) |
+| | before the furniture | now |
 | --- | --- | --- |
-| Worst shot (arrival / spine / chair) | 12 draw calls, 46.2k primitives | 10 draw calls, 46.2k primitives |
+| Realistic (preset 5, body cam), 2400 x 1080, worst shot (arrival / spine / chair) | 11 draw calls, 46.2k primitives | 10 draw calls, 74.9k primitives |
+| Medium (preset 2), 1280 x 720, worst shot | 12 draw calls, 46.2k primitives | 12 draw calls, 74.9k primitives |
+| Video memory, whole game | preset 5 at 2400 x 1080: 314 MB; preset 2: 127 MB (as recorded then) | 317 MB; 147 MB |
+| Kit surfaces (west / east) | 45 / 39 | 37 / 29 |
 | Real-time lights in view | 0 (1 omni while the monitor is awake) | same |
-| Video memory (whole game) | 127 MB | 151 MB |
 
-- Kits: 22.8k + 23.0k triangles (two GLBs, 2.1 MB each), 2 x 1024 px colour
-  lightmaps + 2 x 1024 px group maps (lossless, as level_kit writes them).
+- Kits: 36.9k + 37.2k triangles (two GLBs, 3.0 MB each; were 22.8k +
+  23.0k, 2.1 MB), of which ~24.7k each is furniture; 2 x 1024 px colour
+  lightmaps + 2 x 1024 px group maps (lossless), 2.8 MB together.
+- Furniture: one 1024 px atlas (base colour JPG; normal 512, roughness
+  256), 0.17 MB; the shared-mesh GLB 0.15 MB (only the rolling chair and
+  the monitor use it at run time).
 - Textures: 512 px (roughness 256), VRAM compressed with mipmaps (the
   harness lists none as too costly).
-- Folder: 7.4 MB (`du -sh assets/levels/office`), under the 8 MB budget.
+- Folder: 10.4 MB (`du -sb assets/levels/office`; was 7.4 MB). Over the
+  8 MB budget: +1.7 MB of kit geometry (the furniture), +0.9 MB of
+  lightmaps (they now hold real detail), +0.3 MB atlas and GLB.
 - Per frame on the CPU: 15 banks into a 16 x 1 texture and a 64 x 1
   far-light strip, ~1000 multiply-adds.
 - Low presets: `camera_far()` 30 m (48 m otherwise).
 
 ## Tests
 
-- `_test/levels/level_shots.tscn -- office` (11 shots: arrival, arrival_up,
+- `_test/levels/level_shots.tscn -- office` (15 shots: arrival, arrival_up,
   arrival_grille, spine, cubicles, perimeter, behind (the figure in the
-  gap), relight (cathode glow, a lamp striking), dark, chair, exit;
+  gap), relight (cathode glow, a lamp striking), dark, chair, exit, and
+  the furniture close-ups desk_close, chair_close, cabinets, copier;
   `--movie` plays `film()`): 0 errors on presets 2 and 5.
 - `_test/levels/office_arrival_test.tscn`: from the Crawlspace's
   `exit_entered("office")` you stand under the grille, on your feet; banks

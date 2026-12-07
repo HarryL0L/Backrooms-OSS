@@ -395,8 +395,10 @@ if "--sounds" in sys.argv:
 
 # ================================================================= bake ===
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bpy  # noqa: E402
 import level_kit as K  # noqa: E402
+import office_furniture as F  # noqa: E402
 from mathutils import Matrix  # noqa: E402
 
 K.reset()
@@ -408,13 +410,7 @@ K.material("base", (0.05, 0.05, 0.05), rough=0.8)
 K.material("panel_fabric", (0.10, 0.118, 0.155), rough=0.95)
 K.material("panel_trim", (0.30, 0.30, 0.29), rough=0.5)
 K.material("laminate", (0.40, 0.37, 0.32), rough=0.5)
-K.material("desk_metal", (0.10, 0.10, 0.10), rough=0.5, metal=0.3)
-K.material("pedestal", (0.33, 0.32, 0.30), rough=0.5)
-K.material("monitor", (0.025, 0.025, 0.027), rough=0.35)
 K.material("screen", (0.012, 0.012, 0.014), rough=0.1)
-K.material("keyboard", (0.03, 0.03, 0.03), rough=0.6)
-K.material("chair_fabric", (0.035, 0.035, 0.04), rough=0.95)
-K.material("chair_base", (0.04, 0.04, 0.04), rough=0.4)
 K.material("troffer_frame", (0.80, 0.80, 0.78), rough=0.5)
 K.material("grille", (0.80, 0.80, 0.78), rough=0.5)
 K.material("grille_dark", (0.02, 0.02, 0.02), rough=0.9)
@@ -431,9 +427,6 @@ K.material("sill", (0.45, 0.44, 0.42), rough=0.4)
 K.material("convector", (0.52, 0.50, 0.46), rough=0.5)
 K.material("convector_grille", (0.03, 0.03, 0.03), rough=0.7)
 K.material("blinds", (0.66, 0.65, 0.62), rough=0.6)
-K.material("cabinet", (0.33, 0.32, 0.30), rough=0.5, metal=0.2)
-K.material("copier", (0.55, 0.54, 0.51), rough=0.5)
-K.material("copier_dark", (0.05, 0.05, 0.05), rough=0.5)
 K.material("paper", (0.80, 0.80, 0.78), rough=0.9)
 K.material("floor_box", (0.30, 0.29, 0.27), rough=0.4, metal=0.7)
 K.material("concrete", (0.35, 0.34, 0.32), rough=0.9)
@@ -441,16 +434,21 @@ K.material("cmu_paint", (0.55, 0.54, 0.50), rough=0.9)
 K.material("stair_steel", (0.12, 0.12, 0.12), rough=0.6, metal=0.4)
 K.material("sign_plate", (0.08, 0.08, 0.09), rough=0.5)
 K.material("sprinkler", (0.85, 0.84, 0.80), rough=0.4, metal=0.5)
-K.material("bin", (0.06, 0.06, 0.06), rough=0.6)
-K.material("bin_blue", (0.02, 0.06, 0.16), rough=0.6)
 for g in range(4):
     K.material(f"lamp_g{g}", (1.0, 1.0, 1.0), emit=LENS_EMIT, group=g)
 K.material("lamp_night", (1.0, 1.0, 1.0), emit=LENS_EMIT)
+# The furniture atlas (office_furniture.py): chairs, monitors, pedestals,
+# files, the copier... one material; its colour is their mean albedo (the
+# bounce in the bake).
+K.material(F.MAT, (0.12, 0.12, 0.12), rough=0.7)
+F.patch_kit(K)
+PIECES = F.load_pieces(K, os.path.join(OUT, F.GLB))
 K.material("wallpack", (1.0, 1.0, 1.0), emit=WALLPACK_EMIT)
 
 west = K.Kit("office_west")
 east = K.Kit("office_east")
 rng = random.Random(4100)
+rng2 = random.Random(4101)      # (dressing added later: rng's sequence, so the layout, stays as it was)
 
 
 def kb(x):
@@ -775,50 +773,29 @@ def open_grille():
 
 # ------------------------------------------------------- furniture ---
 
-def chair_builder():
-    c = K.Builder()
-    for i in range(5):
-        a = i * 2 * math.pi / 5
-        c.box((0.30, 0.04, 0.03), (math.cos(a) * 0.15, math.sin(a) * 0.15, 0.07), "chair_base", rot=(0, 0, a))
-        c.box((0.04, 0.03, 0.045), (math.cos(a) * 0.30, math.sin(a) * 0.30, 0.0225), "chair_base", rot=(0, 0, a))
-    c.cyl(0.045, 0.04, 0.06, (0, 0, 0.09), "chair_base", segs=6, caps=False)
-    c.cyl(0.024, 0.024, 0.30, (0, 0, 0.26), "hardware", segs=6, caps=False)
-    c.box((0.2, 0.22, 0.05), (0, 0, 0.405), "chair_base")
-    c.box((0.50, 0.48, 0.08), (0, 0.02, 0.47), "chair_fabric", bevel=0.025)
-    c.box((0.06, 0.035, 0.32), (0, -0.25, 0.56), "chair_base", rot=(0.1, 0, 0))
-    c.box((0.46, 0.07, 0.52), (0, -0.29, 0.86), "chair_fabric", rot=(0.14, 0, 0), bevel=0.025)
-    for s in (-1, 1):
-        c.box((0.03, 0.05, 0.2), (s * 0.27, -0.02, 0.56), "chair_base")
-        c.box((0.07, 0.25, 0.025), (s * 0.27, 0.0, 0.67), "chair_base")
-    return c
-
-
-def monitor_builder(screen="screen"):
-    m = K.Builder()
-    m.box((0.22, 0.18, 0.015), (0, 0, 0.0075), "monitor")
-    m.box((0.05, 0.025, 0.30), (0, -0.045, 0.16), "monitor")
-    m.box((0.541, 0.035, 0.323), (0, -0.02, 0.36), "monitor")
-    m.box((0.527, 0.002, 0.297), (0, -0.0015, 0.365), screen)
-    return m
-
-
-CHAIR = None
-MONITOR = None
 SKIP_CHAIR = set()      # cubicles whose chair is the level's own (it rolls)
 SKIP_MONITOR = set()    # ... and whose monitor wakes
 SPECIAL = {}            # cubicle index -> its transform (for the level)
 
 
+def piece(b, name, loc, rz=0.0):
+    """One of the shared furniture pieces (office_furniture.py) into a kit."""
+    b.place(PIECES[name], Matrix.Translation(loc) @ Matrix.Rotation(rz, 4, "Z"))
+
+
+def raceway(b, size, loc):
+    """A panel's base raceway cover (the dark kick strip along its foot)."""
+    b.box(size, loc, "base")
+
+
 def cubicle(idx, x0, ymid, s, hand):
     """One 8 x 8 ft workstation: x0..x0+8 ft, from the spine (ymid) out to
     ymid + s * 8 ft (the aisle side). hand: which side the return is on."""
-    global CHAIR, MONITOR
-    if CHAIR is None:
-        CHAIR, MONITOR = chair_builder(), monitor_builder()
     xc = x0 + CUBE / 2
     b = kb(xc)
     y_out = ymid + s * CUBE
     pt = PANEL_T / 2
+    rz = 0.0 if s > 0 else math.pi
     # Return panels on the aisle side (30 in each side of a 36 in opening).
     for sx in (0, 1):
         xa = x0 + (pt if sx == 0 else CUBE - pt)
@@ -826,49 +803,56 @@ def cubicle(idx, x0, ymid, s, hand):
         xr = xa + (ret / 2 if sx == 0 else -ret / 2)
         b.box((ret, PANEL_T, SIDE_H), (xr, y_out - s * pt, SIDE_H / 2), "panel_fabric")
         b.box((ret, PANEL_T + 0.006, 0.02), (xr, y_out - s * pt, SIDE_H + 0.01), "panel_trim")
+        raceway(b, (ret, PANEL_T + 0.008, 0.1), (xr, y_out - s * pt, 0.05))
         col((ret, PANEL_T, SIDE_H), (xr, y_out - s * pt, SIDE_H / 2))
-    # Worksurfaces: 30 in deep along the spine, a 24 in deep return.
+    # Worksurfaces (1 1/8 in laminate, black T-mould edges), panel hung
+    # along the spine; a 24 in deep return on an end leg.
     yd = ymid + s * (pt + DESK_D / 2)
     w = CUBE - PANEL_T - 0.02
     b.box((w, DESK_D, 0.03), (xc, yd, DESK_H - 0.015), "laminate")
-    b.box((w, 0.02, 0.03), (xc, ymid + s * (pt + DESK_D), DESK_H - 0.015), "panel_trim")
+    b.box((w, 0.006, 0.03), (xc, ymid + s * (pt + DESK_D + 0.003), DESK_H - 0.015), "base")
     hx = x0 + (pt + RET_D / 2 + 0.01 if hand < 0 else CUBE - pt - RET_D / 2 - 0.01)
     rl = 48 * IN
     yr = ymid + s * (pt + DESK_D + rl / 2)
     b.box((RET_D, rl, 0.03), (hx, yr, DESK_H - 0.015), "laminate")
-    b.box((0.05, 0.05, DESK_H - 0.03), (hx, ymid + s * (pt + DESK_D + rl - 0.05), (DESK_H - 0.03) / 2), "desk_metal")
+    ein = -hand          # the return's inner (chair) side, in x
+    b.box((0.006, rl, 0.03), (hx + ein * (RET_D / 2 + 0.003), yr, DESK_H - 0.015), "base")
+    b.box((RET_D + 0.012, 0.006, 0.03), (hx, ymid + s * (pt + DESK_D + rl + 0.003), DESK_H - 0.015), "base")
+    ly = ymid + s * (pt + DESK_D + rl - 0.06)
+    b.box((0.05, 0.05, DESK_H - 0.03), (hx, ly, (DESK_H - 0.03) / 2), "mullion")
+    b.box((0.07, 0.07, 0.012), (hx, ly, 0.006), "mullion")
     col((w, DESK_D, DESK_H), (xc, yd, DESK_H / 2))
     col((RET_D, rl, DESK_H), (hx, yr, DESK_H / 2))
-    # Mobile pedestal (15 x 22 x 27.5 in) under the far end.
+    # Mobile pedestal (15 x 22 x 27.5 in) under the far end, drawers out.
     px = x0 + (CUBE - 0.4 if hand < 0 else 0.4)
     py = ymid + s * (pt + 0.32)
-    b.box((15 * IN, 22 * IN, 27.5 * IN), (px, py, 27.5 * IN / 2 + 0.01), "pedestal")
-    for k, zz in enumerate((0.2, 0.42, 0.6)):
-        b.box((0.12, 0.006, 0.012), (px, py + s * 0.281, zz), "hardware")
-    # Monitor (24 in), keyboard, sometimes papers, a mug; the chair.
+    piece(b, "pedestal", (px, py, 0.0), rz)
+    # Monitor (24 in), keyboard, sometimes papers, a mug, a phone; the chair.
     mx = xc + rng.uniform(-0.25, 0.25)
     my = ymid + s * (pt + 0.2)
-    rz = 0.0 if s > 0 else math.pi
     if idx not in SKIP_MONITOR:
-        b.place(MONITOR, Matrix.Translation((mx, my, DESK_H)) @ Matrix.Rotation(rz + rng.uniform(-0.15, 0.15), 4, "Z"))
+        piece(b, "monitor", (mx, my, DESK_H), rz + rng.uniform(-0.15, 0.15))
     SPECIAL.setdefault("monitor_%d" % idx, (mx, my, DESK_H, rz))
-    b.box((0.44, 0.14, 0.022), (mx, my + s * 0.33, DESK_H + 0.011), "keyboard", rot=(0, 0, rng.uniform(-0.1, 0.1)))
+    piece(b, "keyboard", (mx, my + s * 0.33, DESK_H), rz + rng.uniform(-0.1, 0.1))
     if rng.random() < 0.6:
         for i in range(rng.randint(1, 4)):
             b.box((0.216, 0.279, 0.002 + 0.003 * i),
                   (hx + rng.uniform(-0.05, 0.05), yr + rng.uniform(-0.3, 0.3), DESK_H + 0.001 + 0.003 * i),
                   "paper", rot=(0, 0, rng.uniform(-0.4, 0.4)))
     if rng.random() < 0.4:
-        b.cyl(0.04, 0.04, 0.095, (mx + rng.choice((-0.45, 0.45)), my + s * 0.2, DESK_H + 0.048), "paper", segs=10)
+        piece(b, "mug", (mx + rng.choice((-0.45, 0.45)), my + s * 0.2, DESK_H), rng2.uniform(0, 6.28))
+    if rng2.random() < 0.5:
+        piece(b, "phone", (xc + hand * 0.95, ymid + s * (pt + 0.3), DESK_H), rz - hand * 0.35 + rng2.uniform(-0.2, 0.2))
     cx = xc + rng.uniform(-0.4, 0.4)
     cy = ymid + s * (pt + DESK_D + rng.uniform(0.25, 0.75))
     crz = rz + math.pi + rng.uniform(-0.9, 0.9)
     if idx not in SKIP_CHAIR:
-        b.place(CHAIR, Matrix.Translation((cx, cy, 0.0)) @ Matrix.Rotation(crz, 4, "Z"))
+        piece(b, "chair", (cx, cy, 0.0), crz)
         col((0.55, 0.55, 0.9), (cx, cy, 0.45))
     SPECIAL.setdefault("chair_%d" % idx, (cx, cy, 0.0, crz))
-    # A waste bin and a recycling bin under the return; a floor box cover.
-    b.cyl(0.13, 0.11, 0.34, (hx, yr + s * 0.35, 0.17), "bin" if rng.random() < 0.6 else "bin_blue", segs=8, caps=False)
+    # A waste basket (or the blue recycling one) under the return; a floor
+    # box cover.
+    piece(b, "bin" if rng.random() < 0.6 else "bin_blue", (hx, yr + s * 0.35, 0.0), rng2.uniform(0, 6.28))
     b.box((0.2, 0.2, 0.004), (xc + 0.6, ymid + s * 0.9, 0.002), "floor_box")
 
 
@@ -877,15 +861,15 @@ def cluster(ci, x0, y0):
     ymid = y0 + CUBE
     xc = x0 + 1.5 * CUBE
     b = kb(xc)
-    for sx in (0, 1):       # the spine split at the kit seam would be fine; keep it whole per cluster
-        pass
     b.box((3 * CUBE, PANEL_T, SPINE_H), (xc, ymid, SPINE_H / 2), "panel_fabric")
     b.box((3 * CUBE, PANEL_T + 0.006, 0.02), (xc, ymid, SPINE_H + 0.01), "panel_trim")
+    raceway(b, (3 * CUBE, PANEL_T + 0.008, 0.1), (xc, ymid, 0.05))
     col((3 * CUBE, PANEL_T, SPINE_H), (xc, ymid, SPINE_H / 2))
     for i in range(4):      # side panels, full depth both sides of the spine
         x = x0 + i * CUBE
         b.box((PANEL_T, 2 * CUBE, SIDE_H), (x, ymid, SIDE_H / 2), "panel_fabric")
         b.box((PANEL_T + 0.006, 2 * CUBE, 0.02), (x, ymid, SIDE_H + 0.01), "panel_trim")
+        raceway(b, (PANEL_T + 0.008, 2 * CUBE, 0.1), (x, ymid, 0.05))
         b.box((PANEL_T + 0.01, 0.05, SIDE_H + 0.02), (x, ymid + CUBE, (SIDE_H + 0.02) / 2), "panel_trim")
         b.box((PANEL_T + 0.01, 0.05, SIDE_H + 0.02), (x, ymid - CUBE, (SIDE_H + 0.02) / 2), "panel_trim")
         col((PANEL_T, 2 * CUBE, SIDE_H), (x, ymid, SIDE_H / 2))
@@ -896,36 +880,30 @@ def cluster(ci, x0, y0):
 
 
 def spine_furniture():
-    """Along the column line in the spine: lateral files, the copier."""
+    """Along the column line in the spine: lateral files (each run facing
+    one aisle, its finished back to the other), the copier, the printer on
+    its stand, the recycling tote."""
     y = BAY
-    for x0, x1 in ((1.6, 4.4), (5.6, 7.9), (10.4, 13.2), (14.4, 17.0), (28.6, 31.4)):
+    for ri, (x0, x1) in enumerate(((1.6, 4.4), (5.6, 7.9), (10.4, 13.2), (14.4, 17.0), (28.6, 31.4))):
         n = int(round((x1 - x0) / (36 * IN)))
+        face = math.pi if ri % 2 == 0 else 0.0
         for i in range(n):
             x = x0 + (i + 0.5) * 36 * IN
             b = kb(x)
-            b.box((36 * IN - 0.005, 18 * IN, 40 * IN), (x, y, 20 * IN), "cabinet")
-            for k in range(3):
-                for s in (-1, 1):
-                    b.box((0.2, 0.006, 0.02), (x, y + s * (9 * IN + 0.003), 0.25 + k * 0.33), "hardware")
+            piece(b, "lateral", (x, y, 0.0), face)
             if rng.random() < 0.35:
                 b.box((0.3, 0.24, 0.08), (x + rng.uniform(-0.2, 0.2), y, 40 * IN + 0.04), "paper")
         col((x1 - x0 + 0.1, 18 * IN, 40 * IN), ((x0 + x1) / 2, y, 20 * IN))
-    # Copier (multifunction, floor standing) and a laser printer on a cart.
+    # Copier (multifunction, floor standing), facing the north aisle; the
+    # laser printer on its stand; the recycling tote.
     x = 22.6
     b = kb(x)
-    b.box((0.62, 0.70, 0.98), (x, y, 0.49), "copier")
-    b.box((0.60, 0.50, 0.14), (x, y + 0.05, 1.05), "copier")
-    b.box((0.55, 0.42, 0.012), (x, y + 0.05, 1.126), "copier_dark")
-    b.box((0.25, 0.12, 0.06), (x + 0.12, y + 0.36, 1.0), "copier_dark", rot=(0.4, 0, 0))
-    for k in range(3):
-        b.box((0.56, 0.005, 0.004), (x, y + 0.352, 0.25 + k * 0.2), "copier_dark")
+    piece(b, "copier", (x, y, 0.0))
     col((0.7, 0.75, 1.15), (x, y, 0.57))
-    x = 24.0
-    b.box((0.5, 0.45, 0.7), (x, y, 0.35), "cabinet")
-    b.box((0.42, 0.40, 0.30), (x, y, 0.85), "copier")
-    b.box((0.30, 0.15, 0.004), (x, y + 0.08, 1.0), "paper")
-    b.box((0.5, 0.40, 0.6), (21.2, y, 0.3), "bin_blue")
+    piece(b, "printer", (24.0, y, 0.0))
     col((0.5, 0.5, 1.0), (24.0, y, 0.5))
+    piece(b, "recycler", (21.2, y, 0.0), 0.08)
+    col((0.52, 0.42, 0.6), (21.2, y, 0.3))
 
 
 def furniture():
@@ -972,3 +950,4 @@ for o in bpy.data.objects:
     if o.name.endswith("-colonly") or o.type == "EMPTY":
         o.hide_render = True
 east.export(OUT, lm=1024, samples=samples)
+F.squeeze_pngs(os.path.join(OUT, "lightmaps"))
