@@ -161,7 +161,9 @@ func open() -> void:
 			"slide_r":
 				tw.tween_property(n, "position:x", n.position.x + 0.5, 1.0).set_trans(Tween.TRANS_SINE)
 			"gate":
-				tw.tween_property(n, "position:y", n.position.y + 1.2, 1.0).set_trans(Tween.TRANS_SINE)
+				# (rolls up into its hood)
+				tw.tween_property(n, "position:y", DoorKit.H - 0.05, 1.0).set_trans(Tween.TRANS_SINE)
+				tw.tween_property(n, "scale:y", 0.05, 1.0).set_trans(Tween.TRANS_SINE)
 	if any:
 		await tw.finished
 	else:
@@ -209,50 +211,100 @@ func _build() -> void:
 		"roof":
 			_roof_door()
 	if sign_text != "" and look != "none":
-		var y: float = {"vent": 0.68, "hatch": 0.0, "lift": 2.42, "stairs": 2.42, "double": 2.5}.get(look, 2.27)
+		var y: float = {"vent": 0.68, "hatch": 0.0, "lift": 2.42, "stairs": 2.32, "double": 2.3, "roof": 2.46}.get(look, 2.27)
 		if look != "hatch":
 			_plate(sign_text, Vector3(0.0, y, 0.03))
 	_sound()
 
 
-func _door(w: float, h: float, double: bool) -> void:
-	var paint := mat(Color(0.42, 0.45, 0.43), 0.5, 0.2)
-	var frame := mat(Color(0.25, 0.25, 0.24), 0.4, 0.5)
-	var steel := mat(Color(0.7, 0.7, 0.68), 0.3, 0.9)
-	box(frame, Vector3(0.08, h + 0.08, 0.12), Vector3(-w * 0.5 - 0.04, (h + 0.08) * 0.5, 0.06))
-	box(frame, Vector3(0.08, h + 0.08, 0.12), Vector3(w * 0.5 + 0.04, (h + 0.08) * 0.5, 0.06))
-	box(frame, Vector3(w + 0.16, 0.08, 0.12), Vector3(0.0, h + 0.04, 0.06))
-	make_void(Vector2(w, h), Vector3(0.0, h * 0.5, 0.01))
-	var leaves := 2 if double else 1
-	var lw := w / leaves
-	for i in leaves:
-		var piv := Node3D.new()
+func _door(_w: float, _h: float, double: bool, lift := 0.0) -> void:
+	# The door kit (DoorKit): a hollow metal frame, its stop behind the
+	# leaf (it swings out, towards you), real hinges, a lever, a kick plate
+	# and a closer; a pair of fire doors with vision panels and push bars
+	# for "double"; a fire door (vision panel) for a way to the stairs; a
+	# painted wood door for an office suite.
+	var wz := wall_z()
+	var fname := "frame_d" if double else "frame_s"
+	var half: float = DoorKit.HALF[fname]
+	var lk := DoorKit.old_light(light)
+	var frame_m := DoorKit.material(Color(0.25, 0.25, 0.24), lk, Color(1, 1, 1))
+	var leaf_m := DoorKit.material(Color(0.42, 0.45, 0.43), lk, Color(1, 1, 1))
+	var leaf_name := "leaf_steel"
+	if double:
+		leaf_name = "leaf_pair"
+	elif look == "roof":
+		leaf_name = "leaf_roof"
+	elif dest == "stairwell" or sign_text.to_upper().contains("STAIR") or label.to_lower().contains("stair"):
+		leaf_name = "leaf_fire"
+	elif dest == "office":
+		leaf_name = "leaf_wood"
+		leaf_m = DoorKit.material(Color(0.6, 0.53, 0.42), lk, Color(1, 1, 1))
+	DoorKit.part(fname, frame_m, self, Vector3(0.0, lift, wz))
+	make_void(Vector2(half * 2.0, DoorKit.H), Vector3(0.0, lift + DoorKit.H * 0.5, wz + 0.004))
+	for i in (2 if double else 1):
 		var right := i == 1
-		piv.position = Vector3(w * 0.5 if right else -w * 0.5, 0.0, 0.05)
+		var piv := Node3D.new()
+		piv.position = DoorKit.leaf_pivot(half, wz, right) + Vector3(0.0, lift, 0.0)
 		add_child(piv)
-		var sx := -1.0 if right else 1.0
-		box(paint, Vector3(lw - 0.01, h - 0.01, 0.045), Vector3(sx * lw * 0.5, h * 0.5, 0.0), piv)
-		# A push plate or a lever handle.
-		if double:
-			box(steel, Vector3(0.1, 0.32, 0.01), Vector3(sx * (lw - 0.12), 1.15, 0.028), piv)
+		var mi := DoorKit.part(leaf_name, leaf_m, piv)
+		if right:
+			mi.scale = Vector3(-1.0, 1.0, 1.0)
+		if leaf_name == "leaf_wood":
+			# its lever (the kit's wood leaf has none of its own)
+			DoorKit.part("lever", DoorKit.material(Color.WHITE, lk), piv,
+					Vector3(0.0015 + DoorKit.LEAF_W - DoorKit.IN * 2.75, 1.0, -0.004 - DoorKit.LEAF * 0.5))
 		else:
-			box(steel, Vector3(0.13, 0.025, 0.03), Vector3(sx * (lw - 0.13), 1.0, 0.045), piv)
-			box(steel, Vector3(0.04, 0.12, 0.01), Vector3(sx * (lw - 0.09), 1.0, 0.026), piv)
+			DoorKit.add_closer(piv, self, leaf_m, -1.0 if right else 1.0)
 		parts["leaf2" if right else "leaf"] = piv
+
+
+## Where the wall is (local z): a Backrooms entrance stands 2 cm proud of
+## its wall; exits and the mall's are placed on the wall face itself.
+func wall_z() -> float:
+	if exit_of == null and String(spec.get("in", "backrooms")) == "backrooms":
+		return -0.02
+	return 0.0
+
+
+## The opening's width for a look (the tell's light under the door, its
+## dust).
+static func opening_width(p_look: String) -> float:
+	match p_look:
+		"double":
+			return DoorKit.HALF.frame_d * 2.0
+		"stairs":
+			return DoorKit.HALF.frame_w * 2.0
+	return DoorKit.HALF.frame_s * 2.0
+
+
+## How far up a door look stands (the roof door is up two steps).
+static func door_lift(p_look: String) -> float:
+	return 0.18 if p_look == "roof" else 0.0
 
 
 ## A roof access door: steel, a panic bar, a "keep shut" notice, two
 ## steps up to its sill, and behind it, when it opens, the deep blue of a
 ## night sky instead of the dark.
 func _roof_door() -> void:
-	_door(0.92, 2.06, false)
-	var steel := mat(Color(0.7, 0.7, 0.68), 0.3, 0.9)
+	var lift := door_lift("roof")
+	_door(0.92, 2.06, false, lift)
 	var leaf: Node3D = parts["leaf"]
-	box(steel, Vector3(0.7, 0.05, 0.05), Vector3(0.46, 1.0, 0.05), leaf)
-	box(mat(Color(0.75, 0.12, 0.08), 0.6), Vector3(0.24, 0.16, 0.005), Vector3(0.46, 1.5, 0.026), leaf)
-	var conc := mat(Color(0.45, 0.45, 0.43), 0.8)
-	box(conc, Vector3(1.3, 0.12, 0.3), Vector3(0.0, 0.06, 0.15))
-	box(conc, Vector3(1.3, 0.06, 0.18), Vector3(0.0, 0.15, 0.09))
+	var notice := MeshInstance3D.new()
+	notice.mesh = DoorKit.sign_mesh(0.24)
+	notice.material_override = DoorKit.material(Color(0.75, 0.12, 0.08), DoorKit.old_light(light))
+	notice.position = Vector3(0.46, 1.5, -0.004)
+	leaf.add_child(notice)
+	var l := Label3D.new()
+	l.text = "KEEP SHUT"
+	l.font_size = 40
+	l.pixel_size = 0.0016
+	l.modulate = Color(0.95, 0.93, 0.88) * clampf(light * 1.3 + 0.1, 0.15, 1.0)
+	l.outline_size = 0
+	l.shaded = false
+	l.double_sided = false
+	l.position = Vector3(0.46, 1.5, -0.0005)
+	leaf.add_child(l)
+	DoorKit.part("steps", DoorKit.material(Color.WHITE, DoorKit.old_light(light)), self, Vector3(0.0, 0.0, wall_z()))
 	if _void:
 		var m := StandardMaterial3D.new()
 		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -326,33 +378,39 @@ func _lift() -> void:
 
 
 func _stairs() -> void:
-	var w := 1.6
-	var h := 2.1
-	var tile := mat(Color(0.82, 0.81, 0.76), 0.3, 0.1)
-	var steel := mat(Color(0.5, 0.5, 0.48), 0.4, 0.8)
-	box(tile, Vector3(0.2, h + 0.2, 0.12), Vector3(-w * 0.5 - 0.1, (h + 0.2) * 0.5, 0.06))
-	box(tile, Vector3(0.2, h + 0.2, 0.12), Vector3(w * 0.5 + 0.1, (h + 0.2) * 0.5, 0.06))
-	box(tile, Vector3(w + 0.4, 0.2, 0.12), Vector3(0.0, h + 0.1, 0.06))
-	make_void(Vector2(w, h), Vector3(0.0, h * 0.5, 0.01))
+	# A 64 in cased opening (the kit's frame_w), a roll-up security grille
+	# stuck half up in its guides, the coil hood over it.
+	var wz := wall_z()
+	var w: float = DoorKit.HALF.frame_w * 2.0
+	var h := DoorKit.H
+	var lk := DoorKit.old_light(light)
+	DoorKit.part("frame_w", DoorKit.material(Color(0.36, 0.37, 0.36), lk), self, Vector3(0.0, 0.0, wz))
+	make_void(Vector2(w, h), Vector3(0.0, h * 0.5, wz + 0.004))
 	# Step nosings catching a little light, going down into the dark.
 	for i in 5:
 		var k := 1.0 - i * 0.2
 		var m := mat(Color(0.6, 0.58, 0.5) * k, 0.5, 0.0)
-		box(m, Vector3(w - 0.1, 0.02, 0.02), Vector3(0.0, 0.32 - i * 0.07, 0.02))
-	# A roller grille, stuck half up.
+		box(m, Vector3(w - 0.1, 0.02, 0.02), Vector3(0.0, 0.32 - i * 0.07, wz + 0.02))
 	var g := Node3D.new()
-	g.position = Vector3(0.0, h * 0.55, 0.08)
+	g.position = Vector3(0.0, h * 0.55, wz + 0.034)
 	add_child(g)
-	for i in 10:
-		box(steel, Vector3(w, 0.03, 0.02), Vector3(0.0, i * 0.1, 0.0), g)
+	DoorKit.part("grille", DoorKit.material(Color.WHITE, lk, Color(0.85, 0.86, 0.85)), g)
 	parts["gate"] = g
 
 
-## A plate of text above it (lit like the place around it).
+## A plate of text above it (lit like the place around it): an engraved
+## plate on the wall (on the stair entrance's hood).
 func _plate(text: String, at: Vector3) -> void:
-	var plate := mat(Color(0.86, 0.84, 0.76), 0.6, 0.0)
 	var w := maxf(0.34, text.length() * 0.075 + 0.12)
-	box(plate, Vector3(w, 0.16, 0.015), at)
+	var z := wall_z()
+	if look == "stairs":
+		z += 0.24
+	var mi := MeshInstance3D.new()
+	mi.mesh = DoorKit.sign_mesh(w)
+	mi.material_override = DoorKit.material(Color(0.86, 0.84, 0.76), DoorKit.old_light(light))
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.position = Vector3(at.x, at.y, z + 0.0005)
+	add_child(mi)
 	var l := Label3D.new()
 	l.text = text
 	l.font_size = 48
@@ -361,7 +419,7 @@ func _plate(text: String, at: Vector3) -> void:
 	l.outline_size = 0
 	l.shaded = false
 	l.double_sided = false
-	l.position = at + Vector3(0.0, 0.0, 0.009)
+	l.position = Vector3(at.x, at.y, z + 0.0042)
 	add_child(l)
 
 

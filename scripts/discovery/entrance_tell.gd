@@ -69,7 +69,7 @@ static func mark_place(look: String) -> Array:
 		"lift":
 			return [Vector3(-0.67, 1.22, 0.104), 0.24, false]
 		"stairs":
-			return [Vector3(-0.9, 1.25, 0.124), 0.22, false]
+			return [Vector3(-1.0, 1.25, 0.004), 0.22, false]
 		"roof":
 			return [Vector3(0.8, 1.1, 0.004), MARK_SIZE, false]
 	return [Vector3(0.8, 1.28, 0.004), MARK_SIZE, false]
@@ -82,7 +82,7 @@ static func add_mark(e: LevelEntrance) -> MeshInstance3D:
 	var flat: bool = mp[2]
 	# Backrooms entrances stand 2 cm proud of the wall: chalk is on the wall.
 	if e.exit_of == null and not flat and String(e.spec.get("in", "backrooms")) == "backrooms" \
-			and e.look in ["door", "double", "vent", "roof"]:
+			and e.look in ["door", "double", "vent", "roof", "stairs"]:
 		pos.z -= 0.016
 	# White chalk shows on everything but pale tiles (the pool halls, the
 	# concrete rooms' tiled walls): there, grease pencil.
@@ -239,13 +239,13 @@ func _ready() -> void:
 
 
 func _add_light_line(look: String) -> void:
-	var w := 1.7 if look == "double" else 0.92
+	var w := LevelEntrance.opening_width(look)
+	# (in the gap under the leaf: the kit's leaves clear the floor by 19 mm)
 	var y := 0.007
-	var z := 0.079
+	var z := entrance.wall_z() + DoorKit.LEAF_MID_Z
 	var reach := 0.5
 	if look == "roof":
 		y = 0.186            # on the top step
-		z = 0.099
 		reach = 0.08
 	_strip_mat = StandardMaterial3D.new()
 	_strip_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -274,7 +274,7 @@ func _add_light_line(look: String) -> void:
 	spill.mesh = q
 	spill.material_override = _spill_mat
 	spill.rotation.x = -PI * 0.5
-	spill.position = Vector3(0.0, y - 0.003 if look == "roof" else 0.004, z + reach * 0.5)
+	spill.position = Vector3(0.0, y - 0.003 if look == "roof" else 0.004, z + DoorKit.LEAF * 0.5 + reach * 0.5)
 	spill.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_strip.add_child(spill)
 
@@ -368,7 +368,7 @@ func _add_motes(look: String, how: String, col: Color, lv: float) -> void:
 			p.gravity = Vector3(0.0, 0.01, 0.0)
 			p.amount = 18
 		[_, "in"]:
-			var w := 1.7 if look == "double" else 0.92
+			var w := LevelEntrance.opening_width(look)
 			p.position = Vector3(0.0, 0.18, 0.95)
 			p.emission_box_extents = Vector3(w * 0.5, 0.14, 0.25)
 			p.direction = Vector3(0.0, -0.12, -1.0)
@@ -377,7 +377,7 @@ func _add_motes(look: String, how: String, col: Color, lv: float) -> void:
 			p.gravity = Vector3.ZERO
 			p.lifetime = 6.5
 		_:
-			var w2 := 1.7 if look == "double" else 0.92
+			var w2 := LevelEntrance.opening_width(look)
 			p.position = Vector3(0.0, 0.03, 0.11)
 			p.emission_box_extents = Vector3(w2 * 0.45, 0.015, 0.03)
 			p.direction = Vector3(0.0, 0.3, 1.0)

@@ -35,6 +35,17 @@ const DOOR_Z0 := CELL * 0.5 - 0.55        # matches the world's E_DOOR (1.1 x 2.
 const DOOR_Z1 := CELL * 0.5 + 0.55
 const DOOR_H := 2.1
 const LAMP_H := 2.75                       # the wall lights, over each landing
+## The door kit's frame through the wall: its faces 15 mm off both wall
+## faces (frame_stair: from -T - 0.015 to W0 + 0.015); the kit's axes turned
+## a quarter so its x runs along -z (the mesh is built mirrored to suit),
+## its z (the side the door swings to) into the shaft; the leaf's hinge
+## axis in kit space; the hinge's turn when shut; the closer's height on
+## this lower leaf.
+const FRAME_X1 := W0 + 0.015
+const KIT_BASIS := Basis(Vector3(0, 0, -1), Vector3(0, 1, 0), Vector3(1, 0, 0))
+const HINGE := Vector3(0.535 - 0.0015, 0.0, FRAME_X1 - DoorKit.Z_FACE + DoorKit.AXIS_Z)
+const DOOR_YAW := PI * 0.5
+const ARM_LIFT := (2.085 - 0.003) - 2.1306
 
 # Alpha tells the shader what the surface is: 1 painted block wall, 0.6
 # concrete, 0.4 the steps' anti-slip nosing, 0.2 steel (door frames).
@@ -78,17 +89,38 @@ func _ready() -> void:
 		cs.transform = s[1]
 		body.add_child(cs)
 	# Your landing's door blocks the way while it's shut.
+	# (through the wall up to the leaf's shaft side: the kit's leaf sits in
+	# the frame's rabbet on the shaft side)
 	_door_block = CollisionShape3D.new()
 	var db := BoxShape3D.new()
-	db.size = Vector3(ChunkBuilder.T * 2.0, DOOR_H, DOOR_Z1 - DOOR_Z0)
+	db.size = Vector3(FRAME_X1 + ChunkBuilder.T, DOOR_H, DOOR_Z1 - DOOR_Z0)
 	_door_block.shape = db
-	_door_block.position = Vector3(0.0, DOOR_H * 0.5, (DOOR_Z0 + DOOR_Z1) * 0.5)
+	_door_block.position = Vector3((FRAME_X1 - ChunkBuilder.T) * 0.5, DOOR_H * 0.5, (DOOR_Z0 + DOOR_Z1) * 0.5)
 	body.add_child(_door_block)
 	add_child(body)
-	# Doors: one per landing; only the one on this floor opens.
+	# Doors: one per landing; only the one on this floor opens. Their
+	# frames (the door kit's, through the wall: one MultiMesh).
+	# (and the closers' tracks on their heads, shaft side: another)
+	for piece in ["frame_stair", "closer_track"]:
+		var fmm := MultiMesh.new()
+		fmm.transform_format = MultiMesh.TRANSFORM_3D
+		fmm.mesh = DoorKit.mesh(piece)
+		if fmm.mesh == null:
+			continue
+		var at := Vector3.ZERO
+		if piece == "closer_track":
+			at = KIT_BASIS * Vector3(HINGE.x - 0.115 - 0.27, DoorKit.ARM_Y + ARM_LIFT, FRAME_X1)
+		fmm.instance_count = STOREYS * 2 + 1
+		for st in range(-STOREYS, STOREYS + 1):
+			fmm.set_instance_transform(st + STOREYS, Transform3D(KIT_BASIS, Vector3(0.0, st * H, (DOOR_Z0 + DOOR_Z1) * 0.5) + at))
+		var fmi := MultiMeshInstance3D.new()
+		fmi.multimesh = fmm
+		fmi.material_override = _mine(_frame_material() if piece == "frame_stair" else _hw_material())
+		fmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(fmi)
 	for st in range(-STOREYS, STOREYS + 1):
 		var d := _make_door()
-		d.position = Vector3(ChunkBuilder.T * 0.5, st * H, DOOR_Z0)
+		d.position = Vector3(0.0, st * H, (DOOR_Z0 + DOOR_Z1) * 0.5) + KIT_BASIS * HINGE
 		add_child(d)
 		for m in d.find_children("*", "MeshInstance3D", true, false):
 			(m as MeshInstance3D).material_override = _mine((m as MeshInstance3D).material_override)
@@ -257,7 +289,7 @@ func update_door(delta: float, player_pos: Vector3, world_ready: bool) -> void:
 	var near := Vector2(local.x, local.z - CELL * 0.5).length() < 2.1 and absf(local.y) < 1.5
 	var target := 1.0 if near and world_ready else 0.0
 	_door_open = move_toward(_door_open, target, delta * 1.6)
-	_door.rotation.y = smoothstep(0.0, 1.0, _door_open) * deg_to_rad(100.0)
+	_door.rotation.y = DOOR_YAW + smoothstep(0.0, 1.0, _door_open) * deg_to_rad(100.0)
 	_door_block.disabled = _door_open > 0.6
 
 
@@ -267,39 +299,71 @@ func contains(p: Vector3) -> bool:
 	return l.x > -0.05 and l.x < SX and l.z > 0.0 and l.z < SZ
 
 
+## A landing door: the door kit's 42 in hollow metal fire door (leaf_stair:
+## a wired-glass vision panel, a push bar on the halls side, a lever on the
+## stair side, kick plate, closer) on its hinges at the doorway's -z jamb,
+## swinging into the shaft. The kit is built mirrored for this (its x runs
+## along -z here: KIT_BASIS, a quarter turn).
 static func _make_door() -> Node3D:
-	var hinge := Node3D.new()      # at the doorway's -z jamb, swings into the shaft
+	var hinge := Node3D.new()
+	hinge.rotation.y = DOOR_YAW
 	var leaf := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = Vector3(0.05, DOOR_H - 0.02, DOOR_Z1 - DOOR_Z0 - 0.02)
-	leaf.mesh = bm
-	leaf.position = Vector3(0.0, DOOR_H * 0.5, (DOOR_Z1 - DOOR_Z0) * 0.5)
+	leaf.mesh = DoorKit.mesh("leaf_stair")
 	leaf.material_override = _door_material()
+	leaf.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	hinge.add_child(leaf)
-	# Push bar.
-	var bar := MeshInstance3D.new()
-	var bb := BoxMesh.new()
-	bb.size = Vector3(0.06, 0.05, 0.8)
-	bar.mesh = bb
-	bar.position = Vector3(0.05, 1.0, (DOOR_Z1 - DOOR_Z0) * 0.5)
-	bar.material_override = leaf.material_override
-	hinge.add_child(bar)
+	# The closer's arm (its track is on the frame's head, on the shaft side).
+	var arm := DoorKit.Arm.new()
+	arm.side = -1.0
+	arm.base = DOOR_YAW
+	arm.position = Vector3(-DoorKit.ARM_SPINDLE.x, DoorKit.ARM_Y + ARM_LIFT, DoorKit.ARM_SPINDLE.y)
+	hinge.add_child(arm)
+	var am := MeshInstance3D.new()
+	am.mesh = DoorKit.mesh("closer_arm")
+	am.material_override = _hw_material()
+	am.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	arm.add_child(am)
+	arm.update()
 	return hinge
 
 
 static var _door_mat: ShaderMaterial
+static var _frame_mat: ShaderMaterial
+static var _hw_mat: ShaderMaterial
+
+
+static func _kit(m: ShaderMaterial) -> ShaderMaterial:
+	m.set_shader_parameter("kit_alb", DoorKit.albedo())
+	m.set_shader_parameter("kit_nrm", DoorKit.normal())
+	m.set_shader_parameter("use_kit", 1.0)
+	return m
 
 
 static func _door_material() -> ShaderMaterial:
 	if _door_mat == null:
 		_door_mat = ShaderMaterial.new()
 		_door_mat.shader = load("res://shaders/stairwell.gdshader")
-		_door_mat.set_shader_parameter("tint", C_DOOR)
+		_door_mat.set_shader_parameter("tint", C_DOOR * 1.2)
 		_door_mat.set_shader_parameter("use_tint", 1.0)
 		_door_mat.set_shader_parameter("ambient", 0.3)     # lit from the halls too
 		_door_mat.set_shader_parameter("lamps", lamp_positions())
 		_set_plan(_door_mat)
+		_kit(_door_mat)
 	return _door_mat
+
+
+static func _frame_material() -> ShaderMaterial:
+	if _frame_mat == null:
+		_frame_mat = _kit(_door_material().duplicate())
+		# (a Vector3: `tint` is a plain vec3, which a Color doesn't set)
+		_frame_mat.set_shader_parameter("tint", Vector3(C_FRAME.r, C_FRAME.g, C_FRAME.b) * 0.75)
+	return _frame_mat
+
+
+static func _hw_material() -> ShaderMaterial:
+	if _hw_mat == null:
+		_hw_mat = _kit(_door_material().duplicate())
+	return _hw_mat
 
 
 ## The shaft's plan, for the shader's shading of walls and floors.
@@ -344,18 +408,8 @@ static func _build_shared() -> void:
 		_ramp(Vector3(MID, y0 - rise, SPLIT + 0.07), Vector3(LAND, y0 - H, SZ - W0))
 		# The west wall around the door, above it up to the next landing.
 		_box(st, Vector3(0.0, y0 + DOOR_H, DOOR_Z0), Vector3(W0, y0 + H - 0.3, DOOR_Z1), C_WALL, true)
-		# A steel frame round the doorway, through the wall's whole depth (it
-		# covers the seam with the world's wall), and a threshold plate.
-		# Its inner faces stand 1.5 cm proud of the wall's own reveal, and its
-		# outer faces 1.5 cm off both wall faces, so no two surfaces share a
-		# plane (that flickers on phones' depth buffers).
-		var fx0 := -ChunkBuilder.T - 0.015
-		var fx1 := W0 + 0.015
-		var inset := 0.015
-		_box(st, Vector3(fx0, y0, DOOR_Z0 - 0.07), Vector3(fx1, y0 + DOOR_H + 0.07, DOOR_Z0 + inset), C_FRAME, false)
-		_box(st, Vector3(fx0, y0, DOOR_Z1 - inset), Vector3(fx1, y0 + DOOR_H + 0.07, DOOR_Z1 + 0.07), C_FRAME, false)
-		_box(st, Vector3(fx0, y0 + DOOR_H - inset, DOOR_Z0), Vector3(fx1, y0 + DOOR_H + 0.07, DOOR_Z1), C_FRAME, false)
-		_box(st, Vector3(fx0, y0 - 0.05, DOOR_Z0), Vector3(fx1, y0 + 0.008, DOOR_Z1), C_FRAME, false)
+		# (The steel frame round the doorway and its threshold are the door
+		# kit's frame_stair: _ready.)
 	# The wall between the flights, full height.
 	_box(st, Vector3(LAND, bottom, SPLIT - 0.07), Vector3(MID, top, SPLIT + 0.07), C_WALL, true)
 	# Outer walls (the west one with a door gap at each landing).

@@ -10,8 +10,8 @@ extends Node3D
 ##  - rare thin places in the walls, where the wallpaper's seam doesn't quite
 ##    line up: lean into one long enough and you clip through it, out of this
 ##    part of the halls entirely (`noclipped`);
-##  - plastic trash bins and buckets left against the walls, as in the photo
-##    the place is known from, often a wet floor sign put out by them;
+##  - office waste bins and mop buckets left against the walls, as in the
+##    photo the place is known from, often a wet floor sign put out by them;
 ##  - fire alarm pull stations beside the doors under the exit signs;
 ##  - things that copy an ordinary building and get it slightly wrong: exit
 ##    signs with the letters out of order, door plaques that make no sense,
@@ -24,7 +24,9 @@ extends Node3D
 ##    into the floor and hang from the ceiling.
 ## Built per REGION x REGION cells on worker threads, one MultiMesh each.
 ## The clock, the pull stations and the wet floor signs are real models
-## (PropLib: Poly Haven scans, CC0, see assets/props/LICENSE.md).
+## (PropLib: Poly Haven scans, CC0, see assets/props/LICENSE.md); the bins,
+## buckets and fake doors are modelled (tools/blender/props_kit.py, the
+## door kit: DoorKit).
 
 signal floor_gave_way
 signal noclipped
@@ -40,12 +42,24 @@ const PLAQUE_TEXT := ["ROOM 0", "214", "STAFF ONLY", "OFFICE", "STORAGE", "MEETI
 const PLAQUE_ODD := ["ROOM 00", "ROOM -1", "STAFF OLNY", "OFIFCE", "STORGAE", "MEETNG ROOM", "WAITNG", "1/2", "PIRVATE",
 		"NO EXIT", "THIS WAY", "ROOM ROOM", ""]
 enum { BIN, BUCKET, CAR, SUV, WET }
+## The bins' and buckets' models (PropLib), and how much brighter than the
+## light where they stand they're lit (real_prop takes off a side's share).
+const PROP_MODELS := ["office_bin", "mop_bucket"]
+const PROP_LIFT := 1.25
 ## Wall-hung models (LobbyDetails `walls`).
 const WALL_MODELS := ["wall_clock", "fire_alarm"]
 const WALL_LIFT := 1.5
 ## SUV paint (linear): the original taupe, silver, black, navy, white, dark red, dark green.
 const SUV_PAINT := [Color(0.32, 0.29, 0.25), Color(0.45, 0.46, 0.47), Color(0.02, 0.02, 0.022), Color(0.015, 0.025, 0.08),
 		Color(0.7, 0.7, 0.68), Color(0.18, 0.01, 0.012), Color(0.04, 0.07, 0.05)]
+## The fake doors (the door kit): leaf paints (linear: the kit's paint
+## map is a light grey), the frames' cream, satin brass hardware; how much
+## brighter than the wall light (the kit's shading takes off a side face's
+## share, as real_prop's).
+const FAKE_PAINT := [Color(0.42, 0.31, 0.19), Color(0.55, 0.43, 0.29), Color(0.6, 0.53, 0.4), Color(0.33, 0.24, 0.15)]
+const FAKE_FRAME := Color(0.78, 0.76, 0.68)
+const FAKE_HW := Color(1.15, 0.95, 0.62)
+const FAKE_LIFT := 1.1
 ## Seconds of pushing into a thin place before you're through.
 const NOCLIP_TIME := 0.9
 
@@ -231,11 +245,13 @@ static func _compute(g: WorldGen, r: Vector2i, res: Dictionary) -> void:
 			var cx := chaos(g, gx, gz)
 			# Far out, things have come loose: a bucket stuck upside down in
 			# the ceiling, a bin sunk into the carpet.
+			# (The bucket's tub up in the ceiling, its wringer hanging out;
+			# the bin a third to two thirds under.)
 			if rng.randf() < 0.004 * cx * cx:
-				props.append([centre + Vector3(rng.randf_range(-0.6, 0.6), WorldGen.CEIL_H[WorldGen.LOBBY] + 0.14, rng.randf_range(-0.6, 0.6)),
+				props.append([centre + Vector3(rng.randf_range(-0.6, 0.6), WorldGen.CEIL_H[WorldGen.LOBBY] + 0.3, rng.randf_range(-0.6, 0.6)),
 						BUCKET, light, rng.randf() * TAU, Vector3(PI, 0, rng.randf_range(-0.2, 0.2))])
 			elif rng.randf() < 0.004 * cx * cx:
-				props.append([centre + Vector3(rng.randf_range(-0.6, 0.6), -rng.randf_range(0.2, 0.4), rng.randf_range(-0.6, 0.6)),
+				props.append([centre + Vector3(rng.randf_range(-0.6, 0.6), -rng.randf_range(0.2, 0.4) * 0.62, rng.randf_range(-0.6, 0.6)),
 						BIN, light, rng.randf() * TAU, Vector3(rng.randf_range(-0.3, 0.3), 0, rng.randf_range(-0.3, 0.3))])
 			var edges := g._cell_edges(gx, gz)       # W, E, N, S
 			for k in 4:
@@ -315,7 +331,9 @@ static func _compute(g: WorldGen, r: Vector2i, res: Dictionary) -> void:
 				var pr := rng.randf()
 				if pr < 0.012 or (pr > 0.99 and pr < 0.996):
 					var kind := BIN if pr < 0.012 else BUCKET
-					var off := 0.26 if kind == BIN else 0.2
+					# (the bin is 0.38 m across its rim; the bucket stands with
+					# its long side along the wall, 0.37 m deep)
+					var off := 0.26 if kind == BIN else 0.27
 					var tilt := Vector3.ZERO
 					var sink := 0.0
 					if rng.randf() < 0.5 * cx * cx:
@@ -324,14 +342,18 @@ static func _compute(g: WorldGen, r: Vector2i, res: Dictionary) -> void:
 						sink = rng.randf_range(0.0, 0.25)
 						tilt = Vector3(rng.randf_range(-0.25, 0.25), 0, rng.randf_range(-0.25, 0.25))
 					var at := face + n * off + along * rng.randf_range(-0.7, 0.7) - Vector3.UP * sink
-					props.append([at, kind, light, rng.randf() * TAU, tilt])
+					var yaw := rng.randf() * TAU
+					if kind == BUCKET:
+						# long side to the wall, the wringer either end, a little askew
+						yaw = atan2(-n.x, -n.z) + (PI if yaw > PI else 0.0) + (fmod(yaw, PI) / PI - 0.5) * 0.3
+					props.append([at, kind, light, yaw, tilt])
 					# Someone mopped: a wet floor sign put out beside it, open
 					# towards the room (own hash, so nothing else moves).
 					if tilt == Vector3.ZERO and g.rnd(gx * 4 + k, gz, 1303) < (0.55 if kind == BUCKET else 0.2):
 						var sd := 1.0 if g.rnd(gx * 4 + k, gz, 1304) < 0.5 else -1.0
 						var wp := face + n * (0.45 + 0.15 * g.rnd(gx * 4 + k, gz, 1305)) + along * clampf((at - face).dot(along) + sd * 0.55, -0.85, 0.85)
-						var yaw := atan2(n.x, n.z) + (g.rnd(gx * 4 + k, gz, 1306) - 0.5) * 0.9
-						props.append([Vector3(wp.x, 0.0, wp.z), WET, light, yaw, Vector3.ZERO])
+						var wyaw := atan2(n.x, n.z) + (g.rnd(gx * 4 + k, gz, 1306) - 0.5) * 0.9
+						props.append([Vector3(wp.x, 0.0, wp.z), WET, light, wyaw, Vector3.ZERO])
 				# Doors to nowhere, and stairs into the ceiling.
 				var fr := rng.randf()
 				if fr < 0.006 * cx:
@@ -428,8 +450,11 @@ func _build(res: Dictionary) -> Node3D:
 	var props: Array = res.get("props", [])
 	if props.size() > 0:
 		_build_props(root, props)
+	var inst := {}
 	for f in res.get("fakes", []):
-		_build_fake(root, f)
+		_build_fake(root, f, inst)
+	if not inst.is_empty():
+		_build_fakes(root, inst)
 	for s in res.get("signs", []):
 		_build_sign(root, s)
 	var walls: Array = res.get("walls", [])
@@ -470,7 +495,10 @@ func _build_walls(root: Node3D, walls: Array) -> void:
 
 
 ## A door that isn't one (no doorway behind it), or stairs into the ceiling.
-func _build_fake(root: Node3D, f: Array) -> void:
+## The doors are the door kit's (DoorKit): a painted wood leaf in a hollow
+## metal frame, its lever wherever the copy put it, instanced per part
+## (_build_fakes: one MultiMesh each for the frames, leaves and levers).
+func _build_fake(root: Node3D, f: Array, inst: Dictionary) -> void:
 	var face: Vector3 = f[1]
 	var n: Vector3 = f[2]
 	var light: float = minf(float(f[4]) * 1.6, 1.0)
@@ -486,27 +514,39 @@ func _build_fake(root: Node3D, f: Array) -> void:
 				basis = Basis(Vector3.UP, PI * 0.5) * basis
 				var cs := CollisionShape3D.new()
 				var bs := BoxShape3D.new()
-				bs.size = Vector3(0.06, 2.0, 0.9)
+				bs.size = Vector3(0.07, 2.19, 1.02)
 				cs.shape = bs
-				cs.position = face + Vector3.UP * 1.0
+				cs.position = face + Vector3.UP * 1.095
 				body.add_child(cs)
-			var wood := Color(0.55, 0.45, 0.32)
-			var trim := Color(0.82, 0.8, 0.72)
-			_piece(root, face, basis, Vector3(0.0, 1.0, 0.025), Vector3(0.88, 2.0, 0.04), wood * light)
-			# Casing round it.
-			_piece(root, face, basis, Vector3(-0.48, 1.04, 0.015), Vector3(0.08, 2.08, 0.03), trim * light)
-			_piece(root, face, basis, Vector3(0.48, 1.04, 0.015), Vector3(0.08, 2.08, 0.03), trim * light)
-			_piece(root, face, basis, Vector3(0.0, 2.04, 0.015), Vector3(1.04, 0.08, 0.03), trim * light)
+			# The kit's frame stands on the wall (the face is 5 mm out).
+			var wall := face - basis.z * 0.005
+			var frame_xf := Transform3D(basis, wall)
+			var half: float = DoorKit.HALF.frame_s
+			var piv := DoorKit.leaf_pivot(half, 0.0)
+			var leaf_xf := frame_xf * Transform3D(Basis(), piv)
+			# The paint: the copy's choice of office door colours (from where
+			# it is, so the same door is always the same).
+			var hsh := absi(hash(Vector3i(roundi(face.x * 10.0), roundi(face.y * 10.0), roundi(face.z * 10.0))))
+			var wood: Color = FAKE_PAINT[hsh % FAKE_PAINT.size()]
 			# The handle: on the hinge side, at knee height, or both.
-			var hx := 0.36
-			var hy := 1.0
+			var lx := 0.0015 + DoorKit.LEAF_W - DoorKit.IN * 2.75
+			var ly := 1.0
+			var flip := false
 			match int(f[5]):
-				0: hx = -0.36                  # where the hinges are
-				1: hy = 0.38
+				0:
+					lx = 0.0015 + DoorKit.IN * 2.75           # where the hinges are
+					flip = true
+				1: ly = 0.38
 				_:
-					hx = -0.36
-					hy = 1.75
-			_piece(root, face, basis, Vector3(hx, hy, 0.07), Vector3(0.12, 0.03, 0.05), Color(0.7, 0.66, 0.5) * light)
+					lx = 0.0015 + DoorKit.IN * 2.75
+					ly = 1.75
+					flip = true
+			var lever_b := Basis(Vector3.BACK, PI) if flip else Basis()
+			var lever_xf := leaf_xf * Transform3D(lever_b, Vector3(lx, ly, -0.004 - DoorKit.LEAF * 0.5))
+			for e in [["frame_s", frame_xf, FAKE_FRAME], ["leaf_wood", leaf_xf, wood], ["lever", lever_xf, Color.WHITE]]:
+				if not inst.has(e[0]):
+					inst[e[0]] = []
+				(inst[e[0]] as Array).append([e[1], e[2], light, face + n * 0.3])
 		STAIRS_UP:
 			# Eight steps up along the wall, the last one into the ceiling.
 			var c := Color(0.5, 0.42, 0.26)
@@ -520,6 +560,36 @@ func _build_fake(root: Node3D, f: Array) -> void:
 				cs.shape = bs
 				cs.transform = Transform3D(basis, face + basis * Vector3(x0 + 0.125, hgt * 0.5, 0.48))
 				body.add_child(cs)
+
+
+## The fake doors' parts, one MultiMesh per kit piece: instance colour =
+## the light where it stands, custom data = the paint (linear).
+func _build_fakes(root: Node3D, inst: Dictionary) -> void:
+	for piece in inst:
+		var list: Array = inst[piece]
+		var m := DoorKit.mesh(piece)
+		if m == null:
+			continue
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		mm.use_custom_data = true
+		mm.mesh = m
+		mm.instance_count = list.size()
+		for i in list.size():
+			var e: Array = list[i]
+			mm.set_instance_transform(i, e[0])
+			var c: Color = e[1]
+			mm.set_instance_custom_data(i, Color(c.r, c.g, c.b, 0.0))
+			var lv: float = e[2] * FAKE_LIFT
+			mm.set_instance_color(i, Color(lv, lv, lv))
+			_relight_add(root, ["mm", mm, e[3], i, Color(FAKE_LIFT, FAKE_LIFT, FAKE_LIFT)])
+		var mi := MultiMeshInstance3D.new()
+		mi.multimesh = mm
+		mi.material_override = DoorKit.instanced_material(FAKE_HW, 1.0)
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visibility_range_end = 60.0 if piece != "lever" else 25.0
+		root.add_child(mi)
 
 
 func _piece(root: Node3D, face: Vector3, basis: Basis, local: Vector3, size: Vector3, col: Color) -> void:
@@ -728,8 +798,6 @@ func _relight_add(root: Node3D, e: Array) -> void:
 
 
 func _build_props(root: Node3D, props: Array) -> void:
-	var meshes := [_cyl(0.21, 0.18, 0.62), _cyl(0.15, 0.12, 0.3)]
-	var tints := [Color(0.42, 0.44, 0.43), Color(0.86, 0.85, 0.8)]
 	var body := StaticBody3D.new()
 	root.add_child(body)
 	for e in props:
@@ -761,49 +829,45 @@ func _build_props(root: Node3D, props: Array) -> void:
 		wmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		wmi.visibility_range_end = 40.0
 		root.add_child(wmi)
+	# The bins and buckets: modelled (tools/blender/props_kit.py), instanced.
 	for kind in 2:
 		var list := props.filter(func(e: Array) -> bool: return e[1] == kind)
 		if list.is_empty():
 			continue
+		var model := PropLib.model(PROP_MODELS[kind])
+		if model == null:
+			continue
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_colors = true
-		mm.use_custom_data = true
-		mm.mesh = meshes[kind]
+		mm.mesh = model
 		mm.instance_count = list.size()
 		for i in list.size():
 			var e: Array = list[i]
-			var h: float = (meshes[kind] as CylinderMesh).height
-			mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, e[3]), e[0] + Vector3.UP * h * 0.5))
-			var lv: float = minf(float(e[2]) * 1.6, 1.0)
 			var tilt: Vector3 = e[4] if e.size() > 4 else Vector3.ZERO
-			if tilt != Vector3.ZERO:
-				var b := Basis.from_euler(tilt) * Basis(Vector3.UP, e[3])
-				mm.set_instance_transform(i, Transform3D(b, e[0] + b * (Vector3.UP * h * 0.5)))
-			mm.set_instance_color(i, tints[kind] * lv)
-			_relight_add(root, ["mm", mm, e[0], i, tints[kind]])
-			mm.set_instance_custom_data(i, Color(h * 0.5, 0, 0, 0))
+			var b := Basis.from_euler(tilt) * Basis(Vector3.UP, e[3])
+			mm.set_instance_transform(i, Transform3D(b, e[0]))
+			var lv: float = minf(float(e[2]) * 1.6, 1.0) * PROP_LIFT
+			mm.set_instance_color(i, Color(lv, lv, lv))
+			_relight_add(root, ["mm", mm, e[0], i, Color(PROP_LIFT, PROP_LIFT, PROP_LIFT)])
 			var cs := CollisionShape3D.new()
-			var sh := CylinderShape3D.new()
-			sh.radius = (meshes[kind] as CylinderMesh).top_radius
-			sh.height = h
-			cs.shape = sh
-			cs.position = e[0] + Vector3.UP * h * 0.5
+			if kind == BIN:
+				var sh := CylinderShape3D.new()
+				sh.radius = 0.185
+				sh.height = 0.38
+				cs.shape = sh
+			else:
+				var bs := BoxShape3D.new()
+				bs.size = Vector3(0.52, 0.4, 0.38)
+				cs.shape = bs
+			cs.transform = Transform3D(b, e[0] + b * Vector3(0.0, 0.19 if kind == BIN else 0.2, 0.0))
 			body.add_child(cs)
 		var mi := MultiMeshInstance3D.new()
 		mi.multimesh = mm
-		mi.material_override = _props_material()
+		mi.material_override = PropLib.material(PROP_MODELS[kind], 0.35 if kind == BIN else 0.7)
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visibility_range_end = 35.0
 		root.add_child(mi)
-
-
-static func _cyl(top: float, bottom: float, h: float) -> CylinderMesh:
-	var c := CylinderMesh.new()
-	c.top_radius = top
-	c.bottom_radius = bottom
-	c.height = h
-	c.radial_segments = 16
-	c.rings = 1
-	return c
 
 
 static func _props_material() -> ShaderMaterial:

@@ -24,6 +24,12 @@ uniform float mid = 5.535;
 uniform float split = 2.4;
 uniform float floor_h = 4.0;
 uniform vec3 origin;      // where this stairwell stands
+// The door kit's pieces (DoorKit: the doors and their frames): its atlas,
+// painted where kit_alb.a says with `tint`, `kit_hw` on the rest.
+uniform sampler2D kit_alb : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
+uniform sampler2D kit_nrm : hint_default_white, filter_linear_mipmap_anisotropic, repeat_disable;
+uniform float use_kit = 0.0;
+uniform vec3 kit_hw = vec3(1.0);
 
 varying vec3 v_col;
 varying float v_kind;              // COLOR.a: 1 wall, 0.6 concrete, 0.4 nosing, 0.2 fittings
@@ -85,7 +91,14 @@ void fragment() {
 	float k = v_kind;
 	float grain = fbm(lp * 7.0);
 	float blot = fbm(lp * 0.9 + 3.0);
-	if (k > 0.9) {
+	float gloss = 0.15;
+	if (use_kit > 0.5) {
+		vec4 ka = texture(kit_alb, UV);
+		vec3 kn = texture(kit_nrm, UV).rgb;
+		col = ka.rgb * mix(kit_hw, v_col, ka.a);
+		n = nmap_normal(vec3(kn.rg, 1.0), 1.0, uv_frame(v_wn, v_wpos, UV));
+		gloss = (1.0 - kn.b) * 0.6;
+	} else if (k > 0.9) {
 		// Painted concrete block: 0.4 x 0.2 m in a running bond.
 		vec2 uv = vec2(abs(n.x) > 0.5 ? lp.z : lp.x, lp.y);
 		vec2 b = uv / vec2(0.4, 0.2);
@@ -139,5 +152,5 @@ void fragment() {
 		float ndl = max(dot(n, d / max(dist, 0.001)), 0.0);
 		light += vec3(1.0, 0.9, 0.74) * 1.75 * att * (0.25 + 0.75 * ndl);
 	}
-	ALBEDO = col * (light * ao + flashlight(v_wpos, n, CAMERA_POSITION_WORLD, 0.15)) + dither(FRAGCOORD.xy);
+	ALBEDO = col * (light * ao + flashlight(v_wpos, n, CAMERA_POSITION_WORLD, gloss)) + dither(FRAGCOORD.xy);
 }
