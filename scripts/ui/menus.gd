@@ -102,6 +102,9 @@ static func pause_menu(game: Node) -> Control:
 	var resume := button("Resume", game.resume)
 	resume.name = "Resume"
 	v.add_child(resume)
+	var found := button("Found levels", game.open_found_levels)
+	found.name = "FoundLevels"
+	v.add_child(found)
 	v.add_child(button("Settings", game.open_settings))
 	v.add_child(button("Save & exit to menu", game.exit_to_menu))
 	return root

@@ -2,7 +2,7 @@ extends Node3D
 ## Root of the game. Owns the world, player, audio and UI, and runs the
 ## menu -> loading -> playing -> paused state machine.
 
-enum State { BOOT, MENU, LOADING, PLAYING, PAUSED, EDIT_TOUCH }
+enum State { BOOT, MENU, LOADING, PLAYING, PAUSED, EDIT_TOUCH, READING }
 
 const SAVE_PATH := "user://save.cfg"
 const MENU_SEED := 7355608
@@ -66,6 +66,9 @@ var side_id := ""
 var _in_side := false
 ## The side levels' ways in, around you in the Backrooms (and in the mall).
 var entrances: LevelEntrances
+## The notebook's torn pages lying round you in the Backrooms (and those in
+## a side level are its children). See docs/DISCOVERY.md.
+var pages: NotebookPages
 var world_env: WorldEnvironment
 var _in_field := false
 # Frame-rate watchdog (auto quality): seconds of steady play measured, frames
@@ -81,6 +84,10 @@ var touch: TouchControls
 var main_menu: Control
 var pause_menu: Control
 var settings_menu: SettingsMenu
+var page_view: PageView
+var found_menu: FoundLevelsMenu
+## Reading a page from the Found Levels page (not one just picked up).
+var _reading_from_menu := false
 var touch_editor: Control
 var _editor_slider: HSlider
 var _editor_label: Label
@@ -190,6 +197,12 @@ func _ready() -> void:
 	add_child(entrances)
 	# The entrances call us when used (use_level_entrance).
 	add_to_group(LevelEntrance.HOST_GROUP)
+	pages = NotebookPages.new()
+	pages.process_mode = Node.PROCESS_MODE_PAUSABLE
+	pages.target = player
+	add_child(pages)
+	# The pages call us when picked up (read_page).
+	add_to_group(NotebookPage.HOST_GROUP)
 	details = LobbyDetails.new()
 	details.process_mode = Node.PROCESS_MODE_PAUSABLE
 	details.target = player
@@ -268,6 +281,18 @@ func _build_ui() -> void:
 	settings_menu.closed.connect(_on_settings_closed)
 	settings_menu.edit_touch_layout.connect(_open_touch_editor)
 	root.add_child(settings_menu)
+	found_menu = FoundLevelsMenu.new()
+	found_menu.closed.connect(func() -> void:
+		pause_menu.show()
+		_refresh_pause_menu()
+		_focus_first(pause_menu))
+	found_menu.page_requested.connect(func(n: int) -> void:
+		_reading_from_menu = true
+		page_view.open(Discovery.page(n), "", _using_touch))
+	root.add_child(found_menu)
+	page_view = PageView.new()
+	page_view.closed.connect(_on_page_closed)
+	root.add_child(page_view)
 	touch_editor = _build_touch_editor()
 	touch_editor.hide()
 	root.add_child(touch_editor)
@@ -416,6 +441,8 @@ func _use_gen(g: WorldGen, swap: bool) -> void:
 	odd_doors.gen = g
 	entrances.clear()
 	entrances.gen = g
+	pages.clear()
+	pages.gen = g
 	details.clear()
 	details.gen = g
 	footage.gen = g
@@ -688,6 +715,7 @@ func pause() -> void:
 		for id in net.roster:
 			nums.append("%02d" % int(net.roster[id].number))
 		info.text += "\nOnline (%s): players %s  ·  the game keeps running" % ["hosting" if net.is_host else "joined", ", ".join(nums)]
+	_refresh_pause_menu()
 	pause_menu.show()
 	_focus_first(pause_menu)
 	_write_save()
@@ -698,6 +726,8 @@ func resume() -> void:
 		return
 	pause_menu.hide()
 	settings_menu.hide()
+	found_menu.hide()
+	page_view.hide()
 	get_tree().paused = false
 	ambience.set_muffled(false)
 	state = State.PLAYING
@@ -709,10 +739,64 @@ func exit_to_menu() -> void:
 	_write_save()
 	_end_session()
 	pause_menu.hide()
+	found_menu.hide()
 	get_tree().paused = false
 	await hud.fade_to(1.0, 0.5)
 	_leave_side_levels()
 	_enter_menu()
+
+
+## The pause menu's Found Levels page.
+func open_found_levels() -> void:
+	if state != State.PAUSED:
+		return
+	pause_menu.hide()
+	found_menu.open()
+	_focus_first(found_menu)
+
+
+func _refresh_pause_menu() -> void:
+	var b := pause_menu.find_child("FoundLevels", true, false) as Button
+	if b:
+		b.text = "Found levels  ·  %d of %d" % [Discovery.found_count(), SideLevels.ids().size()]
+
+
+## A notebook page was picked up (NotebookPage calls everything in its
+## HOST_GROUP): keep it and read it, the world held still while you do
+## (online it keeps going, as with the pause menu).
+func read_page(n: int, from: Node = null) -> void:
+	var p := Discovery.page(n)
+	if p.is_empty() or state != State.PLAYING:
+		return
+	var first := Discovery.read_count() == 0
+	Discovery.read_page(n)
+	if from and is_instance_valid(from):
+		from.queue_free()
+	state = State.READING
+	_reading_from_menu = false
+	get_tree().paused = not net.active
+	player.controls_enabled = false
+	_release_mouse()
+	_update_touch_visibility()
+	var note := "Kept: %d of %d pages" % [Discovery.read_count(), Discovery.pages().size()]
+	if first:
+		note += " (read them again under Pause > Found levels)"
+	page_view.open(p, note, _using_touch)
+
+
+func _on_page_closed() -> void:
+	if _reading_from_menu:
+		_reading_from_menu = false
+		if found_menu.visible:
+			_focus_first(found_menu)
+		return
+	if state != State.READING:
+		return
+	state = State.PLAYING
+	get_tree().paused = false
+	player.controls_enabled = true
+	_capture_mouse_if_desktop()
+	_update_touch_visibility()
 
 
 func open_settings() -> void:
@@ -806,7 +890,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_capture_mouse()
 		State.PAUSED:
 			if event.is_action_pressed("pause") or event.is_action_pressed("ui_cancel"):
-				if not settings_menu.visible:
+				if not settings_menu.visible and not found_menu.visible and not page_view.visible:
 					get_viewport().set_input_as_handled()
 					resume()
 
@@ -814,7 +898,11 @@ func _unhandled_input(event: InputEvent) -> void:
 func _notification(what: int) -> void:
 	match what:
 		NOTIFICATION_WM_GO_BACK_REQUEST:
-			if state == State.PLAYING:
+			if page_view.visible:
+				page_view.close()
+			elif state == State.PAUSED and found_menu.visible:
+				found_menu.close()
+			elif state == State.PLAYING:
 				pause()
 			elif state == State.PAUSED and settings_menu.visible:
 				settings_menu.close()
@@ -940,7 +1028,7 @@ func _process(delta: float) -> void:
 		_use_target = []
 		hud.set_prompt("")
 		touch.use_available = false
-	if net.active and (state == State.PLAYING or state == State.PAUSED):
+	if net.active and (state == State.PLAYING or state == State.PAUSED or state == State.READING):
 		_net_t -= delta
 		if _net_t <= 0.0:
 			_net_t = 0.05
@@ -1232,6 +1320,8 @@ func _enter_mall(pos := Vector3.INF, yaw := 0.0) -> void:
 	chunks.process_mode = Node.PROCESS_MODE_DISABLED
 	odd_doors.visible = false
 	odd_doors.process_mode = Node.PROCESS_MODE_DISABLED
+	pages.visible = false
+	pages.process_mode = Node.PROCESS_MODE_DISABLED
 	if fixtures:
 		fixtures.max_lights = 0
 		fixtures._place()
@@ -1258,6 +1348,8 @@ func _leave_mall() -> void:
 	chunks.process_mode = Node.PROCESS_MODE_PAUSABLE
 	odd_doors.visible = true
 	odd_doors.process_mode = Node.PROCESS_MODE_PAUSABLE
+	pages.visible = true
+	pages.process_mode = Node.PROCESS_MODE_PAUSABLE
 	player.mall_mode = false
 	player.camera.far = 95.0
 	_apply_settings()
@@ -1388,11 +1480,38 @@ func _enter_side(id: String, pos := Vector3.INF, yaw := 0.0, saved := {}) -> voi
 	warm.append_array(SideLevel.base_warm_materials())
 	warm.append_array(LevelEntrance.warm_materials())
 	await _warm_now(warm)
+	if Discovery.mark_found(id):
+		_use_hint = "Found levels: %d of %d" % [Discovery.found_count(), SideLevels.ids().size()]
+		_use_hint_t = 5.0
+	_place_level_pages()
+
+
+## The notebook pages that lie in this side level (not yet read), where the
+## level says (SideLevel.page_spot).
+func _place_level_pages() -> void:
+	if side == null:
+		return
+	var k := 0
+	for p in Discovery.pages_lying(side_id):
+		if Discovery.is_read(int(p.n)):
+			continue
+		var xf: Variant = side.page_spot(k)
+		k += 1
+		if not (xf is Transform3D):
+			continue
+		var pg := NotebookPage.new()
+		pg.n = int(p.n)
+		var t := xf as Transform3D
+		var lc := side.light_at(t.origin + Vector3.UP * 0.3)
+		pg.light = clampf((lc.r + lc.g + lc.b) / 3.0, 0.08, 1.0)
+		pg.on_wall = absf(t.basis.z.y) < 0.5
+		side.add_child(pg)
+		pg.global_transform = t
 
 
 ## What's hidden (and stopped) while you're in a side level.
 func _backrooms_nodes() -> Array[Node3D]:
-	return [chunks, odd_doors, entrances, details, stairs]
+	return [chunks, odd_doors, entrances, details, stairs, pages]
 
 
 func _leave_side() -> void:

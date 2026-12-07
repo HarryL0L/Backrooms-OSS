@@ -90,7 +90,8 @@ func _generate() -> void:
 	g.click = AudioSynth.click()
 	# Shared by the doors, the Field and the Tiled Baths drips; made here, off the
 	# main thread, so they never cause a hitch later.
-	for fn in ["draught", "hum", "wind", "drip", "paper", "exhale"]:
+	for fn in ["draught", "hum", "wind", "drip", "paper", "exhale", "drips",
+			"duct", "shelves", "deep_drip", "ventilator", "announce", "rustle"]:
 		AudioSynth.cached(fn)
 	var steps := []
 	for surf in Player.SURF_COUNT:

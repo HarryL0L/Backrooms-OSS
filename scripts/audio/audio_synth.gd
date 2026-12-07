@@ -67,6 +67,8 @@ static func _make(fn: String) -> AudioStreamWAV:
 			return car_idle()
 		"car_dead":
 			return car_dead()
+		"duct", "shelves", "deep_drip", "ventilator", "announce", "rustle":
+			return tell(fn)
 	if fn == "ding":
 		return ding()
 	if fn == "impact":
@@ -961,3 +963,210 @@ static func heartbeat() -> AudioStreamWAV:
 		ph = fposmod(ph + f / RATE, 1.0)
 		s[i] = sin(TAU * ph) * (e1 + e2)
 	return to_wav(_normalize(s, 0.95))
+
+
+# ------------------------------------------------- entrance tells, pages ---
+# What leaks out round the side levels' ways in (EntranceTell) and the
+# notebook's paper (PageView). All noise, shaped and filtered: no tones.
+
+static func tell(fn: String) -> AudioStreamWAV:
+	match fn:
+		"duct":
+			return _duct()
+		"shelves":
+			return _shelves()
+		"deep_drip":
+			return _deep_drip()
+		"ventilator":
+			return _ventilator()
+		"announce":
+			return _announce()
+	return _rustle()
+
+
+## Warm air pushed along sheet metal, in slow pulses, and now and then the
+## duct ticking as it warms (dull knocks of band noise).
+static func _duct() -> AudioStreamWAV:
+	var length := RATE * 8
+	var n := length + RATE / 2
+	var s := PackedFloat32Array()
+	s.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 501
+	var lo := _Svf.new(220.0, 1.0)
+	var mid := _Svf.new(520.0, 0.9)
+	var tick := _Svf.new(1100.0, 0.8)
+	var burst := 0.0
+	for i in n:
+		var t := float(i) / RATE
+		var x := rng.randf_range(-1.0, 1.0)
+		var pulse := 0.6 + 0.4 * maxf(sin(t * 1.1), 0.0) + 0.1 * sin(t * 0.37)
+		lo.step(x)
+		mid.step(x)
+		if rng.randf() < 0.00012:
+			burst = rng.randf_range(0.5, 1.0)
+		burst *= 0.996
+		tick.step(x * burst)
+		s[i] = lo.low * pulse * 0.8 + mid.band * pulse * 0.15 + tick.band * 0.9
+	return to_wav(_normalize(_make_loop(s, length), 0.55), true)
+
+
+## Far behind a door: a long low roll, heavy things moving on rails, that
+## ends in a dull meeting.
+static func _shelves() -> AudioStreamWAV:
+	var n := int(RATE * 3.0)
+	var s := PackedFloat32Array()
+	s.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 502
+	var b := 0.0
+	var lp := 0.0
+	var lp2 := 0.0
+	for i in n:
+		var t := float(i) / RATE
+		b = (b + 0.05 * rng.randf_range(-1.0, 1.0)) * 0.995
+		lp += 0.03 * (b - lp)
+		var roll := smoothstep(0.0, 0.6, t) * (1.0 - smoothstep(1.9, 2.25, t)) * (0.8 + 0.2 * sin(t * 23.0))
+		var clunk := 0.0
+		if t > 2.2:
+			var k := t - 2.2
+			lp2 += 0.08 * (rng.randf_range(-1.0, 1.0) - lp2)
+			clunk = lp2 * exp(-k * 9.0) * 4.0
+		s[i] = lp * roll * 6.0 + clunk
+	return to_wav(_normalize(s, 0.6))
+
+
+## One drop, a long way down: the tap comes late and dull, and the shaft
+## gives it back three times, each darker.
+static func _deep_drip() -> AudioStreamWAV:
+	var n := int(RATE * 2.2)
+	var dry := PackedFloat32Array()
+	dry.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 503
+	_drop(dry, int(RATE * 0.05), rng, 1.0, 0.35)
+	var s := PackedFloat32Array()
+	s.resize(n)
+	var lp := 0.0
+	for i in n:
+		lp += 0.25 * (dry[i] - lp)
+		s[i] = lp
+	for e in [[0.42, 0.45, 0.12], [0.86, 0.25, 0.07], [1.32, 0.13, 0.045]]:
+		var off := int(RATE * float(e[0]))
+		var g: float = e[1]
+		var a: float = e[2]
+		var l2 := 0.0
+		for i in range(n - off):
+			l2 += a * (dry[i] - l2)
+			s[i + off] += l2 * g * 2.5
+	return to_wav(_normalize(s, 0.5))
+
+
+## A breathing machine heard through lift doors: air drawn in, a soft
+## valve knock, held, let out; every four and a half seconds, for nobody.
+static func _ventilator() -> AudioStreamWAV:
+	var n := int(RATE * 4.5)
+	var s := PackedFloat32Array()
+	s.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 504
+	var bp := _Svf.new(400.0, 0.9)
+	var knock := 0.0
+	var kl := 0.0
+	for i in n:
+		var t := float(i) / RATE
+		var x := rng.randf_range(-1.0, 1.0)
+		var env := 0.0
+		var fc := 300.0
+		if t < 1.4:                                  # in
+			env = smoothstep(0.0, 0.5, t) * (1.0 - smoothstep(1.2, 1.4, t))
+			fc = 300.0 + 260.0 * t / 1.4
+		elif t > 1.85 and t < 3.9:                   # out
+			var k := t - 1.85
+			env = smoothstep(0.0, 0.15, k) * pow(1.0 - k / 2.05, 1.6) * 0.8
+			fc = 520.0 - 220.0 * k / 2.05
+		bp.f = 2.0 * sin(PI * fc / RATE)
+		bp.step(x)
+		if absf(t - 1.42) < 0.0005 or absf(t - 1.86) < 0.0005:
+			knock = 1.0
+		knock *= 0.993
+		kl += 0.2 * (x * knock - kl)
+		s[i] = bp.band * env + kl * 0.9
+	return to_wav(_normalize(s, 0.5), true)
+
+
+## A station announcement through concrete: a phrase's worth of voiced-
+## sounding noise (syllables of shaped noise through moving vowel-like
+## bands), too muffled for words, the same each time, with the hall's
+## tail after it.
+static func _announce() -> AudioStreamWAV:
+	var n := int(RATE * 5.0)
+	var s := PackedFloat32Array()
+	s.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 505
+	var f1 := _Svf.new(500.0, 0.55)
+	var f2 := _Svf.new(1100.0, 0.6)
+	# Syllables: [start, length, first band, second band, loudness].
+	var syl := []
+	var at := 0.25
+	for k in 13:
+		var ln := rng.randf_range(0.12, 0.26)
+		syl.append([at, ln, rng.randf_range(320.0, 720.0), rng.randf_range(900.0, 1600.0), rng.randf_range(0.6, 1.0)])
+		at += ln + (rng.randf_range(0.03, 0.08) if k != 5 else 0.35)
+	var dry := PackedFloat32Array()
+	dry.resize(n)
+	var si := 0
+	var src := 0.0
+	for i in n:
+		var t := float(i) / RATE
+		while si < syl.size() - 1 and t > float(syl[si][0]) + float(syl[si][1]):
+			si += 1
+		var sy: Array = syl[si]
+		var u := (t - float(sy[0])) / float(sy[1])
+		var env := 0.0
+		if u >= 0.0 and u <= 1.0:
+			env = sin(PI * u) * float(sy[4])
+		# a rough, buzzy source (noise gated at a voice's rate, no pitch)
+		var x := rng.randf_range(-1.0, 1.0)
+		src += 0.6 * (x * (0.6 + 0.4 * float(rng.randf() < 0.5)) - src)
+		f1.f = 2.0 * sin(PI * float(sy[2]) / RATE)
+		f2.f = 2.0 * sin(PI * float(sy[3]) / RATE)
+		f1.step(src)
+		f2.step(src)
+		dry[i] = (f1.band + f2.band * 0.45) * env
+	# Through the wall: lowpassed; and the hall: a few soft echoes.
+	var lp := 0.0
+	var lp2 := 0.0
+	for i in n:
+		lp += 0.14 * (dry[i] - lp)
+		lp2 += 0.3 * (lp - lp2)
+		s[i] = lp2
+	for e in [[0.09, 0.35], [0.21, 0.22], [0.37, 0.14], [0.6, 0.08]]:
+		var off := int(RATE * float(e[0]))
+		for i in range(n - 1, off - 1, -1):
+			s[i] += s[i - off] * float(e[1])
+	return to_wav(_normalize(s, 0.55))
+
+
+## Paper: a torn page picked up and unfolded (crackles of band noise).
+static func _rustle() -> AudioStreamWAV:
+	var n := int(RATE * 0.7)
+	var s := PackedFloat32Array()
+	s.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 506
+	var bp := _Svf.new(1800.0, 1.0)
+	var lo := _Svf.new(600.0, 1.0)
+	var burst := 0.0
+	for i in n:
+		var t := float(i) / RATE
+		var env := smoothstep(0.0, 0.05, t) * (1.0 - smoothstep(0.45, 0.7, t))
+		if rng.randf() < 0.004 * env:
+			burst = rng.randf_range(0.4, 1.0)
+		burst *= 0.992
+		var x := rng.randf_range(-1.0, 1.0)
+		bp.step(x * (burst + 0.08 * env))
+		lo.step(x * env)
+		s[i] = bp.band * 1.2 + lo.band * 0.25
+	return to_wav(_normalize(s, 0.5))

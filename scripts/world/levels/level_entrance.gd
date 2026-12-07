@@ -61,6 +61,8 @@ func _ready() -> void:
 	if label == "":
 		label = LABELS.get(look, "Go through")
 	_build()
+	# The wanderer's mark beside it and its level's tell (docs/DISCOVERY.md).
+	EntranceTell.dress(self)
 	if walk_in:
 		var area := Area3D.new()
 		var cs := CollisionShape3D.new()

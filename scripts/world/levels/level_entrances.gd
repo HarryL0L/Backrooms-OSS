@@ -172,9 +172,11 @@ func _process(delta: float) -> void:
 			var list := []
 			for s in spots_in_region(gen, r):
 				var e := make(s.id, s.spec, s.light)
+				# (placed before it's added, so it knows where it is in _ready)
+				e.position = s.pos
+				e.rotation.y = s.yaw
 				add_child(e)
 				e.global_position = s.pos
-				e.rotation.y = s.yaw
 				list.append(e)
 			_regions[r] = list
 	for r in _regions.keys():

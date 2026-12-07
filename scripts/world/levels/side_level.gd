@@ -183,6 +183,17 @@ func film() -> void:
 		await get_tree().process_frame
 
 
+## Where the k-th notebook page lying in this level goes (Notebook pages
+## with "lies": your id; docs/DISCOVERY.md): a world transform whose +Z is
+## the way the page faces (up, for one on the floor; out of the wall, for
+## one pinned up), or null for nowhere. Asked once you're in, with the
+## level's collision ready. By default it's found with rays near
+## arrival(): on the floor a metre or two off to one side, or pinned to a
+## wall when the floor there is under water.
+func page_spot(k: int) -> Variant:
+	return NotebookPage.find_spot(self, k)
+
+
 ## Called once you're in (after the teleport; the fade may still be up).
 func on_enter() -> void:
 	pass
