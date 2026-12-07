@@ -10,6 +10,11 @@ uniform vec3 base_color : source_color = vec3(0.8);
 uniform float metal = 1.0;
 uniform float rough = 0.15;
 uniform float rust = 0.0;
+// Racking (ChunkBuilder.MAT_RACK): a photographed paint, its own colour and
+// chips (UV is in metres). nrm: rg = normal xy, b = roughness.
+uniform sampler2D paint_tex : source_color, hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D paint_nrm : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform float paint_scale = 0.0;
 
 varying vec3 v_light;
 varying vec3 v_wpos;
@@ -26,6 +31,14 @@ void vertex() {
 void fragment() {
 	vec3 col = base_color;
 	float r = rough;
+	vec3 nv = NORMAL;
+	if (paint_scale > 0.0) {
+		vec2 pu = UV / paint_scale;
+		col = texture(paint_tex, pu).rgb;
+		vec3 pn = texture(paint_nrm, pu).rgb;
+		r = pn.b;
+		nv = nmap_normal(vec3(pn.rg, 1.0), 1.0, uv_frame(NORMAL, VERTEX, pu));
+	}
 	if (rust > 0.0) {
 		float n = texture(noise_blot, UV * vec2(0.6, 1.3)).r;
 		float n2 = texture(noise_fine, UV * 3.0).r;
@@ -42,5 +55,5 @@ void fragment() {
 	ALBEDO = col;
 	METALLIC = metal;
 	ROUGHNESS = r;
-	EMISSION = col * v_light * (1.0 - metal * 0.85) + spec * mix(vec3(1.0), col, metal) + col * flashlight(v_wpos, normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz), CAMERA_POSITION_WORLD, 1.0 - r) + dither(FRAGCOORD.xy);
+	EMISSION = col * v_light * (1.0 - metal * 0.85) + spec * mix(vec3(1.0), col, metal) + col * flashlight(v_wpos, normalize((INV_VIEW_MATRIX * vec4(nv, 0.0)).xyz), CAMERA_POSITION_WORLD, 1.0 - r) + dither(FRAGCOORD.xy);
 }

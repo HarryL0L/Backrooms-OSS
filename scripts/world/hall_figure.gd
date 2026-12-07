@@ -2,12 +2,16 @@ class_name HallFigure
 extends Node3D
 ## A too-tall, too-thin figure with white glowing eyes and a too-wide glowing
 ## smile, standing at the far end of
-## the Unlit Halls. It only ever appears out of view (so it's simply there when
+## the Unlit Halls. The body is the downloaded tall figure (EntityBody, CC0:
+## assets/entities/LICENSE.md), drawn out thinner still, head bowed; the face
+## glows on its head. It only ever appears out of view (so it's simply there when
 ## you turn around) and it's gone a second after your flashlight finds it, when
 ## you get close, or when you look away and back. It never moves toward you and never
 ## attacks.
 
 const SEEN_DIST := 30.0
+## The middle of the head from the head bone (the base of the skull), m.
+const FACE_AT := Vector3(0.0, 0.1, 0.02)
 
 var gen: WorldGen
 var player: Player
@@ -15,13 +19,13 @@ var ambience: Ambience
 var allowed := false
 var crawler: Walker          # never both at once
 
-var _body: Node3D
-var _mat: StandardMaterial3D
+var _body: EntityBody
+var _face: Node3D
+var _head_bone := -1
+var _head_rest := Basis()
 var _glow_mat: StandardMaterial3D
 var _halo_mat: StandardMaterial3D
 var _halos: Array[MeshInstance3D] = []
-var _base_emit := Color.BLACK
-var _head: Node3D
 var _timer := 0.0
 var _present := false
 var _was_seen := false
@@ -46,39 +50,37 @@ func _ready() -> void:
 
 
 func _build() -> void:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(0.035, 0.032, 0.03)
-	m.roughness = 1.0
-	m.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
-	# Everything here is self-lit from baked light, so it carries its own
-	# (small) share of the light where it stands; set on spawn.
-	m.emission_enabled = true
-	_mat = m
-	_body = Node3D.new()
+	# 2.2 m or so, narrow, the head bowed forward under the ceiling.
+	_body = EntityBody.new()
+	_body.who = "tall"
+	_body.tint = Color(0.07, 0.066, 0.062)
+	_body.roughness = 0.95
+	_body.scale = Vector3(0.86, 1.12, 0.86)
 	add_child(_body)
-	# Proportions are deliberately wrong: long shins, long thin torso, arms
-	# hanging past the knees, a small head bowed forward against the ceiling.
-	for sx in [-1.0, 1.0]:
-		_limb(m, Vector3(sx * 0.09, 0.0, 0.0), Vector3(sx * 0.1, 1.15, 0.0), 0.05)          # legs
-		_limb(m, Vector3(sx * 0.2, 2.05, 0.02), Vector3(sx * 0.25, 1.4, 0.05), 0.035)       # upper arms
-		_limb(m, Vector3(sx * 0.25, 1.4, 0.05), Vector3(sx * 0.24, 0.62, 0.12), 0.03)      # forearms, too long
-		_limb(m, Vector3(sx * 0.24, 0.62, 0.12), Vector3(sx * 0.23, 0.42, 0.16), 0.022)    # long fingers
-	_limb(m, Vector3(0, 1.1, 0.0), Vector3(0, 2.0, 0.04), 0.1)                          # torso
-	_limb(m, Vector3(-0.2, 2.05, 0.03), Vector3(0.2, 2.05, 0.03), 0.06)                 # shoulders
-	_head = Node3D.new()
-	_head.position = Vector3(0, 2.12, 0.08)
-	_body.add_child(_head)
-	_limb(m, Vector3(0, 0, 0), Vector3(0, 0.12, 0.1), 0.045, _head)                    # neck, bent
-	var hs := MeshInstance3D.new()
-	var sp := SphereMesh.new()
-	sp.radius = 0.1
-	sp.height = 0.26
-	hs.mesh = sp
-	hs.material_override = m
-	hs.position = Vector3(0, 0.22, 0.16)
-	hs.rotation.x = 0.5
-	_head.add_child(hs)
-	_build_face(hs)
+	_body.stoop = 0.55
+	_body.play("Idle_Standing")
+	_face = Node3D.new()
+	add_child(_face)
+	_face.position = Vector3(0, 2.1, 0.05)
+	var sk := _body.skeleton
+	_head_bone = sk.find_bone("head") if sk else -1
+	if _head_bone >= 0:
+		# Follows the head bone (place_face), its frame lined up with the
+		# figure's (+Z ahead) at rest. Not a BoneAttachment: that would
+		# inherit the stretched neck's scale and draw the face out with it.
+		_face.top_level = true
+		_head_rest = sk.get_bone_global_rest(_head_bone).basis.orthonormalized().inverse()
+	_build_face(_face)
+
+
+## Puts the face on the head as it is posed now (after _body.update).
+func place_face() -> void:
+	if _head_bone < 0:
+		return
+	var sk := _body.skeleton
+	var p := sk.get_bone_global_pose(_head_bone)
+	var b := (sk.global_basis * p.basis).orthonormalized() * _head_rest
+	_face.global_transform = Transform3D(b, sk.global_transform * p.origin + b * FACE_AT)
 
 
 ## White glowing eyes and a too-wide glowing grin. Lit by nothing - they're
@@ -106,7 +108,7 @@ func _build_face(head: Node3D) -> void:
 	gt.width = 64
 	gt.height = 64
 	_halo_mat.albedo_texture = gt
-	# The head sphere is 0.1 wide and 0.13 tall (radii); its face is +Z.
+	# The head is about 0.1 wide and 0.13 tall (radii); its face is +Z.
 	for sx in [-1.0, 1.0]:
 		var e := MeshInstance3D.new()
 		var sp := SphereMesh.new()
@@ -158,24 +160,9 @@ func _halo(parent: Node3D, pos: Vector3, size: float, strength := 1.0) -> void:
 
 ## Materials to pre-compile during loading (see Game._warm_shaders).
 func warm_materials() -> Array[Material]:
-	return [_mat, _glow_mat, _halo_mat]
-
-
-func _limb(m: Material, a: Vector3, b: Vector3, r: float, parent: Node3D = null) -> void:
-	var mi := MeshInstance3D.new()
-	var cm := CapsuleMesh.new()
-	cm.radius = r
-	cm.height = a.distance_to(b) + r * 2.0
-	cm.radial_segments = 8
-	cm.rings = 2
-	mi.mesh = cm
-	mi.material_override = m
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	(parent if parent else _body).add_child(mi)
-	mi.position = (a + b) * 0.5
-	var dir := (b - a).normalized()
-	if absf(dir.dot(Vector3.UP)) < 0.999:
-		mi.basis = Basis(Quaternion(Vector3.UP, dir))
+	var out: Array[Material] = EntityBody.warm_materials()
+	out.append_array([_glow_mat, _halo_mat])
+	return out
 
 
 func _process(delta: float) -> void:
@@ -192,10 +179,12 @@ func _process(delta: float) -> void:
 			if (crawler and crawler.present) or not _try_spawn():
 				_timer = 2.0
 		return
-	# Barely alive: a slow sway, the head tilting.
+	# Barely alive: a slow sway, the head turning a little.
 	_sway += delta
 	_body.rotation.z = sin(_sway * 0.4) * 0.025
-	_head.rotation.z = sin(_sway * 0.23 + 1.0) * 0.12
+	_body.head_yaw = sin(_sway * 0.23 + 1.0) * 0.25
+	_body.update(delta)
+	place_face()
 	var d := global_position.distance_to(player.global_position)
 	# The glow grows with distance so the eyes and smile still read as points
 	# of light far down a hall (and at PS1 resolution).
@@ -208,14 +197,11 @@ func _process(delta: float) -> void:
 		_unseen_t = 0.0
 	else:
 		_unseen_t += delta
-	# The world's flashlight is drawn by the surface shaders; this plain
-	# material fakes catching the beam so you see it for that last second.
+	# (The figure shader draws the flashlight on it.)
 	if _lit_by_flashlight():
 		_lit_t += delta
-		_mat.emission = _base_emit + Color(0.26, 0.24, 0.21) * clampf(1.3 - d / 20.0, 0.25, 1.0)
 	else:
 		_lit_t = 0.0
-		_mat.emission = _base_emit
 	if d < 8.0 or _lit_t > _lit_limit or _biome(player.global_position) != WorldGen.DARK \
 			or (_was_seen and _unseen_t > 0.6) or d > SEEN_DIST + 10.0:
 		_vanish(_was_seen)
@@ -268,10 +254,7 @@ func _try_spawn_within(dmax: float) -> bool:
 	best.sort_custom(func(a: Array, bb: Array) -> bool: return a[0] > bb[0])
 	var pick: Vector3 = best[_rng.randi() % mini(3, best.size())][1]
 	global_position = pick
-	var lv := clampf(gen.light_level_near(pick + Vector3.UP * 1.5), 0.0, 1.5)
-	# A faint shape even in the dark, like your eyes adjusting.
-	_base_emit = Color(0.025, 0.023, 0.021) + Color(0.06, 0.054, 0.046) * lv
-	_mat.emission = _base_emit
+	_light_body(pick)
 	_lit_limit = _rng.randf_range(0.8, 1.3)
 	look_at(Vector3(player.global_position.x, 0.0, player.global_position.z), Vector3.UP, true)
 	_present = true
@@ -329,9 +312,28 @@ func _biome(p: Vector3) -> int:
 	return gen.biome_at(c.x, c.y)
 
 
+## The light where it stands, on the body (as the Walker's): the probe
+## grid's ambient cube under L.U.C.I.D., else the light level there. It
+## keeps to the dark, so a faint shape, like your eyes adjusting.
+func _light_body(at: Vector3) -> void:
+	if ChunkBuilder.lucid and ChunkManager.current != null:
+		var cube := ChunkManager.current.light_cube(at + Vector3.UP * 1.1)
+		if cube.size() == 6:
+			_body.set_env_cube(cube, 0.8)
+			return
+	var lv := clampf(gen.light_level_near(at + Vector3.UP * 1.5), 0.0, 1.5)
+	var c := Color(0.05, 0.047, 0.043) + Color(0.25, 0.23, 0.2) * lv
+	if ChunkBuilder.lucid:
+		c = gen.lucid_light_near(at + Vector3.UP * 1.2, Vector3.UP) * 0.8
+	_body.set_env_light(c)
+
+
 ## For tests: stand at a position, facing a point.
 func debug_place(pos: Vector3, face: Vector3) -> void:
 	global_position = pos
+	_light_body(pos)
 	look_at(Vector3(face.x, pos.y, face.z), Vector3.UP, true)
 	_present = true
 	visible = true
+	_body.update(0.0)
+	place_face()

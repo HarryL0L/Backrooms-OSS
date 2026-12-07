@@ -9,6 +9,11 @@ extends Node3D
 
 signal initial_area_ready
 
+## How far off a chunk's real props (Level 1's shelving, cartons, crates:
+## ChunkBuilder.MAT_PROPS) are still drawn, from the chunk's middle (m).
+## Past it the warehouse's dark and the racks' own uprights carry the view.
+const PROP_RANGE := 48.0
+
 var gen: WorldGen
 var mats: WorldMaterials
 var target: Node3D
@@ -311,7 +316,15 @@ func _make_chunk(data: Dictionary) -> Node3D:
 		seed_tex = ImageTexture.create_from_image(data.lightmap_seed)
 		if data.get("lightmap_dir") != null:
 			dir_tex = ImageTexture.create_from_image(data.lightmap_dir)
+	var props: ArrayMesh = null
 	for m in surfaces:
+		if m == ChunkBuilder.MAT_PROPS:
+			# Level 1's real props: their own instance, so they can stop
+			# being drawn further off (the same one draw call up close).
+			props = ArrayMesh.new()
+			props.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, surfaces[m], [], {}, fmt)
+			props.surface_set_material(0, mats.materials[m])
+			continue
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, surfaces[m], [], {}, fmt)
 		var mat: Material = mats.materials[m]
 		if lm_tex != null and ChunkBuilder.LIGHTMAPPED.has(m):
@@ -326,6 +339,13 @@ func _make_chunk(data: Dictionary) -> Node3D:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.gi_mode = GeometryInstance3D.GI_MODE_STATIC if gi_static else GeometryInstance3D.GI_MODE_DISABLED
 	root.add_child(mi)
+	if props != null:
+		var pi := MeshInstance3D.new()
+		pi.mesh = props
+		pi.cast_shadow = mi.cast_shadow
+		pi.gi_mode = mi.gi_mode
+		pi.visibility_range_end = PROP_RANGE
+		root.add_child(pi)
 	var faces: PackedVector3Array = data.collision
 	if faces.size() > 0:
 		var body := StaticBody3D.new()

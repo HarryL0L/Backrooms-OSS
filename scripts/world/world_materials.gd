@@ -44,6 +44,18 @@ func _init() -> void:
 	materials[ChunkBuilder.MAT_BLOCK_WALL] = _mat("concrete", {"kind": 7, "base_color": Color(0.5, 0.49, 0.46)})
 	# Warehouse pallet racking: safety-orange steel, chipped.
 	materials[ChunkBuilder.MAT_RACK] = _mat("metal", {"base_color": Color(0.92, 0.36, 0.0), "metal": 0.0, "rough": 0.6, "rust": 0.2})
+	# ... in real chipped orange paint (ambientCG PaintedMetal008, CC0: see
+	# assets/props/LICENSE.md), a repeat every metre.
+	var paint := load("res://assets/props/rack_paint_alb.jpg") as Texture2D
+	if paint:
+		var rm := materials[ChunkBuilder.MAT_RACK] as ShaderMaterial
+		rm.set_shader_parameter("paint_tex", paint)
+		rm.set_shader_parameter("paint_nrm", load("res://assets/props/rack_paint_nrm.jpg"))
+		rm.set_shader_parameter("paint_scale", 1.0)
+		rm.set_shader_parameter("rust", 0.0)
+	# Level 1's real props, merged into each chunk (PropLib).
+	materials[ChunkBuilder.MAT_PROPS] = PropLib.atlas_material()
+	PropLib.warm()
 
 
 ## Photographed materials from assets/textures/ (CC0, see LICENSE.md there),

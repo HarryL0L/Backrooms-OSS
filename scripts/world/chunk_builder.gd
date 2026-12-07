@@ -84,7 +84,7 @@ const LM_TEXEL_SUN := 0.15       # ... on sun gallery floors (sharp sun patches)
 enum {
 	MAT_WALLPAPER, MAT_CARPET, MAT_CEILING_TILE, MAT_POOL_TILE, MAT_WATER,
 	MAT_CONC_WALL, MAT_CONC_FLOOR, MAT_CONC_CEIL, MAT_LIGHT, MAT_CRATE,
-	MAT_CHROME, MAT_SHAFT, MAT_PIPE, MAT_BRICK, MAT_GRIME, MAT_OUTLET, MAT_HALO, MAT_TRIM, MAT_GARAGE_FLOOR, MAT_GARAGE_COLUMN, MAT_BLOCK_WALL, MAT_RACK, MAT_COUNT
+	MAT_CHROME, MAT_SHAFT, MAT_PIPE, MAT_BRICK, MAT_GRIME, MAT_OUTLET, MAT_HALO, MAT_TRIM, MAT_GARAGE_FLOOR, MAT_GARAGE_COLUMN, MAT_BLOCK_WALL, MAT_RACK, MAT_PROPS, MAT_COUNT
 }
 ## Materials whose shaders read the per-chunk lightmap.
 const LIGHTMAPPED := [MAT_WALLPAPER, MAT_CARPET, MAT_CEILING_TILE, MAT_POOL_TILE, MAT_CONC_WALL,
@@ -125,6 +125,55 @@ class Buf:
 		c1.push_back(-1.0)
 		c1.push_back(-1.0)
 		return v.size() - 1
+
+	## A prop's mesh (PropLib arrays), placed by `xf` (rotation and
+	## translation only), each vertex lit as the ambient cube `cube` (+x -x
+	## +y -y +z -z) gives a surface facing its way; darker in the last
+	## `foot` metres above `base_y` (where it meets what it stands on).
+	func append_mesh(m: Dictionary, xf: Transform3D, cube: Array, share: float, sd: float, base_y: float, foot: float) -> void:
+		var o := v.size()
+		var pv: PackedVector3Array = xf * (m.v as PackedVector3Array)
+		var pn: PackedVector3Array = Transform3D(xf.basis, Vector3.ZERO) * (m.n as PackedVector3Array)
+		var cnt := pv.size()
+		v.append_array(pv)
+		n.append_array(pn)
+		uv.append_array(m.uv)
+		var tgo := tg.size()
+		tg.resize(tgo + cnt * 4)
+		var u2o := uv2.size()
+		uv2.resize(u2o + cnt)
+		var c0o := c0.size()
+		c0.resize(c0o + cnt * 4)
+		var c1o := c1.size()
+		c1.resize(c1o + cnt * 2)
+		var px: Color = cube[0]
+		var nx: Color = cube[1]
+		var py: Color = cube[2]
+		var ny: Color = cube[3]
+		var pz: Color = cube[4]
+		var nz: Color = cube[5]
+		var t2 := Vector2(sd, 0.0)
+		for i in cnt:
+			var nn := pn[i]
+			var l := (px if nn.x > 0.0 else nx) * (nn.x * nn.x) + (py if nn.y > 0.0 else ny) * (nn.y * nn.y) \
+					+ (pz if nn.z > 0.0 else nz) * (nn.z * nn.z)
+			var k := 0.62 + 0.38 * clampf((pv[i].y - base_y) / foot, 0.0, 1.0) if foot > 0.0 else 1.0
+			var j := tgo + i * 4
+			tg[j] = 1.0
+			tg[j + 3] = 1.0
+			uv2[u2o + i] = t2
+			j = c0o + i * 4
+			c0[j] = l.r * k
+			c0[j + 1] = l.g * k
+			c0[j + 2] = l.b * k
+			c0[j + 3] = share
+			c1[c1o + i * 2] = -1.0
+			c1[c1o + i * 2 + 1] = -1.0
+		var src: PackedInt32Array = m.idx
+		var io := idx.size()
+		idx.resize(io + src.size())
+		for i in src.size():
+			idx[io + i] = src[i] + o
 
 	func set_lm(i: int, t: Vector2) -> void:
 		c1[i * 2] = t.x
@@ -286,6 +335,7 @@ func buf(mat: int) -> Buf:
 func build() -> Dictionary:
 	bufs.resize(MAT_COUNT)
 	_compute_layout()
+	_plan_props()
 	_compute_lights()
 	if _gi and _lightmaps:
 		_compute_gi()
@@ -1974,6 +2024,9 @@ func _grid(mat: int, p0: Vector3, du: Vector3, dv: Vector3, us: PackedFloat32Arr
 					else:
 						light = shade(sp, nrm)
 						var ao := _ao_xz(sp)
+						if nrm.y > 0.5 and not _pfp.is_empty():
+							var pa := _prop_ao(sp)
+							ao *= pa.x * pa.y
 						light = _ao_mix(light, ao)
 						light.a = light.a + floorf(_seed)  # pack seed in integer part
 						cache[key] = light
@@ -2223,6 +2276,13 @@ func _bake_face(p0: Vector3, du: Vector3, dv: Vector3, nrm: Vector3, ao_mode: in
 				var ao := _ao_xz(sp) if ao_mode == 1 else _ao_y(p.y, f, c)
 				if _wall_ao and ao_mode != 1 and absf(nrm.y) < 0.5:
 					ao *= _ao_corner(sp, nrm)
+				var pdir := 1.0
+				if ao_mode == 1 and nrm.y > 0.5 and not _pfp.is_empty():
+					# Under and round the props standing on the floor.
+					var pa := _prop_ao(sp)
+					ao *= pa.x
+					pdir = pa.y
+					light = Color(light.r * pdir, light.g * pdir, light.b * pdir, light.a)
 				if _seed > 0.0:
 					seeds[_seed] = seeds.get(_seed, 0.0) + light.a * (light.r + light.g + light.b)
 				vals[k] = _ao_mix(light, ao)
@@ -2230,7 +2290,7 @@ func _bake_face(p0: Vector3, du: Vector3, dv: Vector3, nrm: Vector3, ao_mode: in
 					for l in _swl:
 						var x := _fmap[l]
 						if x >= 0:
-							swt[k * kk + x] = _swv_d[l] + _swv_b[l] * ao
+							swt[k * kk + x] = _swv_d[l] * pdir + _swv_b[l] * ao
 				if _dir_lm:
 					dirs[k] = _ldir
 				tseed[k] = _seed
@@ -2476,8 +2536,7 @@ func _emit_cell(li: int, lj: int) -> void:
 		_emit_pipes(li, lj, xa, za, c)
 	if b == WorldGen.CONCRETE and not is_pool and gen.rack_at(gx, gz):
 		_emit_rack(gx, gz, xa, za, f, c)
-	elif b == WorldGen.CONCRETE and not is_pool and gen.crates_at(gx, gz):
-		_emit_crates(li, lj, xa, za, f, c)
+	_emit_props(li, lj)
 
 
 ## Car park: a deep beam across the ceiling on every column line, and a
@@ -2534,25 +2593,8 @@ func _emit_water(xa: float, za: float) -> void:
 			_tri_quad(b, a, a + 1, a + 1 + n, a + n, false)
 
 
-func _emit_crates(li: int, lj: int, xa: float, za: float, f: float, c: float) -> void:
-	var gx := rx0 + li
-	var gz := rz0 + lj
-	var count := 1 + int(gen.rnd(gx, gz, 62) * 3.0)
-	for k in count:
-		var sx := 0.7 + 0.5 * gen.rnd(gx, gz, 63 + k)
-		var sz := 0.6 + 0.5 * gen.rnd(gx, gz, 66 + k)
-		var sy := 0.5 + 0.5 * gen.rnd(gx, gz, 69 + k)
-		var ox := 0.35 + (CELL - 0.7 - sx) * gen.rnd(gx, gz, 72 + k)
-		var oz := 0.35 + (CELL - 0.7 - sz) * gen.rnd(gx, gz, 75 + k)
-		var y0 := f
-		if k == 2:
-			y0 = f + 0.5
-		_emit_box(MAT_CRATE, Vector3(xa + ox, y0, za + oz), Vector3(xa + ox + sx, y0 + sy, za + oz + sz), f, c, true)
-		_col_box(Vector3(xa + ox, y0, za + oz), Vector3(xa + ox + sx, y0 + sy, za + oz + sz))
-
-
-## One bay of racking: orange uprights and beams at 1, 2 and 2.95 m, and on
-## each level pallets of boxes, some bays empty.
+## One bay of racking: orange uprights and beams on five levels. The pallet
+## loads on them are real props (_plan_rack).
 func _emit_rack(gx: int, gz: int, xa: float, za: float, f: float, c: float) -> void:
 	var x0 := xa + 0.65
 	var x1 := xa + 1.75
@@ -2560,27 +2602,9 @@ func _emit_rack(gx: int, gz: int, xa: float, za: float, f: float, c: float) -> v
 	var top := minf(f + 5.0, c - 0.6)
 	for u in [Vector2(x0, za + 0.03), Vector2(x1 - 0.08, za + 0.03), Vector2(x0, za + CELL - 0.11), Vector2(x1 - 0.08, za + CELL - 0.11)]:
 		_emit_box(MAT_RACK, Vector3(u.x, f, u.y), Vector3(u.x + 0.08, top, u.y + 0.08), f, c, true)
-	var levels := [f]
-	for y in [f + 1.2, f + 2.4, f + 3.6, top - 0.05]:
-		if y + 0.4 > c:
-			continue
-		levels.append(y)
+	for y in _rack_levels(f, c).slice(1):
 		_emit_box(MAT_RACK, Vector3(x0, y - 0.11, za), Vector3(x0 + 0.06, y, za + CELL), f, c, true)
 		_emit_box(MAT_RACK, Vector3(x1 - 0.06, y - 0.11, za), Vector3(x1, y, za + CELL), f, c, true)
-	for li in levels.size():
-		var y: float = levels[li]
-		var room: float = (levels[li + 1] - 0.11 if li + 1 < levels.size() else c) - y - 0.08
-		for k in 2:
-			var r := gen.rnd(gx * 7 + k, gz * 5 + li, 68)
-			if r < 0.3:
-				continue
-			var z0 := za + 0.16 + k * 1.1
-			# The pallet, then a stack of cartons on it.
-			_emit_box(MAT_CRATE, Vector3(x0 + 0.05, y, z0), Vector3(x1 - 0.05, y + 0.13, z0 + 1.0), f, c, true)
-			var h := minf(0.35 + 0.5 * gen.rnd(gx * 7 + k, gz * 5 + li, 69), room - 0.13)
-			if h > 0.15:
-				var inset := 0.04 + 0.08 * r
-				_emit_box(MAT_CRATE, Vector3(x0 + 0.05 + inset, y + 0.13, z0 + inset), Vector3(x1 - 0.05 - inset, y + 0.13 + h, z0 + 1.0 - inset), f, c, true)
 	_col_box(Vector3(x0, f, za), Vector3(x1, top, za + CELL))
 
 
@@ -2591,6 +2615,447 @@ func _emit_box(mat: int, lo: Vector3, hi: Vector3, f: float, c: float, top: bool
 	_vface(mat, 2, hi.z, 1.0, lo.x, hi.x, lo.y, hi.y, f, c)
 	if top:
 		_hface(mat, lo.x, hi.x, lo.z, hi.z, hi.y, true, 1, false)
+
+
+# ------------------------------------------------------------------ props ---
+# Level 1's real props (PropLib: Poly Haven scans, CC0): the pallet loads on
+# the racks, and in the cells WorldGen.crates_at picks a shelving unit
+# against a wall, a pallet load, stacked plastic crates, loose cartons or a
+# pile of cement bags. Planned for the chunk and its margin first (so the
+# floor's bake can darken round them, even across the chunk's edge), then
+# emitted cell by cell into one surface (MAT_PROPS), each prop lit from six
+# samples of the bake around it, with a collision box. All of it from
+# WorldGen.rnd: the same seed builds the same props.
+
+## Per cell (li + lj * W) of chunk and margin: the props planned there,
+## each [mesh name, Transform3D, world lo, world hi, collides, dim above].
+var _plan := {}
+## Per cell: the footprints that shade the floor, [lo, hi, strength].
+var _pfp := {}
+
+
+## The heights of a bay's pallet levels: the floor, then the beams.
+func _rack_levels(f: float, c: float) -> Array:
+	var top := minf(f + 5.0, c - 0.6)
+	var levels := [f]
+	for y in [f + 1.2, f + 2.4, f + 3.6, top - 0.05]:
+		if y + 0.4 > c:
+			continue
+		levels.append(y)
+	return levels
+
+
+func _plan_props() -> void:
+	_plan.clear()
+	_pfp.clear()
+	for lj in W:
+		for li in W:
+			if bio(li, lj) != WorldGen.CONCRETE or pool[li + lj * W] == 1 or solid[li + lj * W] == 1:
+				continue
+			var gx := rx0 + li
+			var gz := rz0 + lj
+			if gen.rack_at(gx, gz):
+				_plan_rack(li, lj)
+			elif gen.crates_at(gx, gz):
+				_plan_pile(li, lj)
+
+
+## Adds a prop to cell k's plan: `name` placed at `pos` (its origin, on what
+## it stands on), turned `yaw` about +Y. Returns its world bounds.
+func _put(k: int, name: String, pos: Vector3, yaw: float, collide: bool, dim := 1.0) -> AABB:
+	var m := PropLib.mesh(name)
+	if m.is_empty():
+		return AABB()
+	var xf := Transform3D(Basis(Vector3.UP, yaw), pos)
+	var lo: Vector3 = m.lo
+	var hi: Vector3 = m.hi
+	var box := xf * AABB(lo, hi - lo)
+	if not _plan.has(k):
+		_plan[k] = []
+	(_plan[k] as Array).append([name, xf, box.position, box.end, collide, dim])
+	return box
+
+
+func _footprint(k: int, box: AABB, strength: float) -> void:
+	if not _pfp.has(k):
+		_pfp[k] = []
+	(_pfp[k] as Array).append([box.position, box.end, strength])
+
+
+## A bay's pallet loads (see _emit_rack for the frame): on each level two
+## pallets, cartons or cement bags on most, some empty, some places bare.
+func _plan_rack(li: int, lj: int) -> void:
+	var gx := rx0 + li
+	var gz := rz0 + lj
+	var k := li + lj * W
+	var xa := gx * CELL
+	var za := gz * CELL
+	var f := fl(li, lj)
+	var c := ce(li, lj)
+	var cx := xa + 1.2           # between the beams (x0 + x1) / 2
+	var levels := _rack_levels(f, c)
+	var have := []
+	for lv in levels.size():
+		var y: float = levels[lv]
+		var room: float = (levels[lv + 1] - 0.11 if lv + 1 < levels.size() else c) - y - 0.08
+		var row := []
+		for s in 2:
+			var r := gen.rnd(gx * 7 + s, gz * 5 + lv, 68)
+			var name := ""
+			if r >= 0.22:
+				var r2 := gen.rnd(gx * 7 + s, gz * 5 + lv, 69)
+				if r < 0.32:
+					name = "pallet"
+				elif r2 < 0.34:
+					name = "load_cartons2" if room > 0.84 else "load_cartons1"
+				elif r2 < 0.52:
+					name = "load_cartons2b" if room > 0.84 else "load_cartons1b"
+				elif r2 < 0.7:
+					name = "load_cartons1"
+				elif r2 < 0.82:
+					name = "load_cartons1b"
+				else:
+					name = "load_bags3" if room > 0.67 else "load_bags2"
+			row.append(name)
+		have.append(row)
+	for lv in levels.size():
+		for s in 2:
+			var name: String = have[lv][s]
+			if name == "":
+				continue
+			# Under another load: the lamps above can hardly reach it.
+			var covered: bool = lv + 1 < levels.size() and have[lv + 1][s] != ""
+			var yaw := (PI if gen.rnd(gx * 7 + s, gz * 5 + lv, 70) < 0.5 else 0.0) + (gen.rnd(gx * 7 + s, gz * 5 + lv, 71) - 0.5) * 0.03
+			var pos := Vector3(cx + (gen.rnd(gx * 7 + s, gz * 5 + lv, 72) - 0.5) * 0.03, levels[lv], za + 0.66 + s * 1.1)
+			var box := _put(k, name, pos, yaw, false, 0.4 if covered else 1.0)
+			if lv == 0:
+				_footprint(k, box, 0.55)
+	# The bay itself, overhead: a little less light reaches the floor under it.
+	_footprint(k, AABB(Vector3(xa + 0.65, f, za), Vector3(1.1, 1.0, CELL)), 0.2)
+
+
+## The free floor of a cell for loose props: its rectangle less a margin,
+## and the squares the columns at its corners stand in.
+func _pile_blocked(li: int, lj: int) -> Array:
+	var out := []
+	for d in [Vector2i(0, 0), Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 1)]:
+		var vx: int = rx0 + li + d.x
+		var vz: int = rz0 + lj + d.y
+		var sz := absf(gen.pillar_at(vx, vz, gen.biome_at(vx, vz)))
+		if sz > 0.0:
+			var h := sz * 0.5 + 0.06
+			out.append(Rect2(vx * CELL - h, vz * CELL - h, h * 2.0, h * 2.0))
+	return out
+
+
+func _free(r: Rect2, blocked: Array) -> bool:
+	for b in blocked:
+		if (b as Rect2).intersects(r):
+			return false
+	return true
+
+
+## Finds room on the floor for a w x d footprint (x by z): tries a few
+## spots from the cell's random stream. Returns its centre, or INF.
+func _spot(li: int, lj: int, w: float, d: float, blocked: Array, salt: int) -> Vector2:
+	var gx := rx0 + li
+	var gz := rz0 + lj
+	var x0 := gx * CELL + 0.3
+	var z0 := gz * CELL + 0.3
+	var span := CELL - 0.6
+	for t in 8:
+		var cx := x0 + w * 0.5 + (span - w) * gen.rnd(gx, gz, salt + t * 2)
+		var cz := z0 + d * 0.5 + (span - d) * gen.rnd(gx, gz, salt + t * 2 + 1)
+		var r := Rect2(cx - w * 0.5, cz - d * 0.5, w, d)
+		if span >= w and span >= d and _free(r, blocked):
+			return Vector2(cx, cz)
+	return Vector2.INF
+
+
+func _plan_pile(li: int, lj: int) -> void:
+	var gx := rx0 + li
+	var gz := rz0 + lj
+	var k := li + lj * W
+	var f := fl(li, lj)
+	var blocked := _pile_blocked(li, lj)
+	# Walls of this cell: W, E, N, S, with the way into the cell.
+	var walls := []
+	var e := [edge_v(li, lj), edge_v(li + 1, lj), edge_h(li, lj), edge_h(li, lj + 1)]
+	for w in 4:
+		if e[w] == WorldGen.E_WALL:
+			walls.append(w)
+	var kind := gen.rnd(gx, gz, 901)
+	if kind < 0.32 and not walls.is_empty() and _plan_shelf(li, lj, walls, e, blocked):
+		return
+	if kind < 0.52:
+		var r := gen.rnd(gx, gz, 902)
+		var name := "load_cartons2" if r < 0.4 else ("load_bags3" if r < 0.6 else ("load_cartons2b" if r < 0.8 else "pallet"))
+		var turn := gen.rnd(gx, gz, 903) < 0.5
+		var w := 1.0 if turn else 1.2
+		var d := 1.2 if turn else 1.0
+		var at := _spot(li, lj, w + 0.04, d + 0.04, blocked, 910)
+		if at != Vector2.INF:
+			var yaw := (PI * 0.5 if turn else 0.0) + (gen.rnd(gx, gz, 904) - 0.5) * 0.12
+			var box := _put(k, name, Vector3(at.x, f, at.y), yaw, true)
+			_footprint(k, box, 0.6)
+			blocked.append(Rect2(box.position.x, box.position.z, box.size.x, box.size.z))
+			# A carton or two left beside it.
+			_loose_cartons(li, lj, blocked, 1 + int(gen.rnd(gx, gz, 905) * 2.0), 930)
+			return
+	if kind < 0.72:
+		_crate_stacks(li, lj, blocked)
+	elif kind < 0.9:
+		_loose_cartons(li, lj, blocked, 2 + int(gen.rnd(gx, gz, 906) * 4.0), 930)
+	else:
+		_bag_pile(li, lj, blocked)
+
+
+## Cartons on the floor, now and then one put down on top of another.
+func _loose_cartons(li: int, lj: int, blocked: Array, count: int, salt: int) -> void:
+	var gx := rx0 + li
+	var gz := rz0 + lj
+	var k := li + lj * W
+	var f := fl(li, lj)
+	var floor_boxes := []
+	for i in count:
+		var r := gen.rnd(gx, gz, salt + i * 20)
+		if r < 0.3 and not floor_boxes.is_empty():
+			# On top of one already down, a little askew.
+			var under: AABB = floor_boxes[int(gen.rnd(gx, gz, salt + i * 20 + 1) * floor_boxes.size())]
+			var c2 := under.get_center()
+			var yaw := (gen.rnd(gx, gz, salt + i * 20 + 2) - 0.5) * 0.6 + (PI * 0.5 if under.size.x > under.size.z else 0.0)
+			_put(k, "box", Vector3(c2.x + (gen.rnd(gx, gz, salt + i * 20 + 3) - 0.5) * 0.06, under.end.y,
+					c2.z + (gen.rnd(gx, gz, salt + i * 20 + 4) - 0.5) * 0.06), yaw, true)
+			floor_boxes.erase(under)
+			continue
+		var turn := gen.rnd(gx, gz, salt + i * 20 + 5) < 0.5
+		var w := 0.52 if turn else 0.39
+		var d := 0.39 if turn else 0.52
+		var at := _spot(li, lj, w + 0.08, d + 0.08, blocked, salt + i * 20 + 6)
+		if at == Vector2.INF:
+			continue
+		var yaw := (PI * 0.5 if turn else 0.0) + (gen.rnd(gx, gz, salt + i * 20 + 7) - 0.5) * 0.3
+		var box := _put(k, "box", Vector3(at.x, f, at.y), yaw, true)
+		_footprint(k, box, 0.45)
+		blocked.append(Rect2(at.x - w * 0.5 - 0.04, at.y - d * 0.5 - 0.04, w + 0.08, d + 0.08))
+		floor_boxes.append(box)
+
+
+## One to three stacks of plastic crates, two to four high, side by side.
+func _crate_stacks(li: int, lj: int, blocked: Array) -> void:
+	var gx := rx0 + li
+	var gz := rz0 + lj
+	var k := li + lj * W
+	var f := fl(li, lj)
+	var cols := 1 + int(gen.rnd(gx, gz, 940) * 3.0)
+	var turn := gen.rnd(gx, gz, 941) < 0.5
+	# The row of stacks: crates 0.506 x 0.406, the row along x or z.
+	var cw := 0.406 if turn else 0.506
+	var cd := 0.506 if turn else 0.406
+	var along_x := gen.rnd(gx, gz, 942) < 0.5
+	var w := (cw + 0.02) * cols if along_x else cw
+	var d := cd if along_x else (cd + 0.02) * cols
+	var at := _spot(li, lj, w + 0.04, d + 0.04, blocked, 943)
+	if at == Vector2.INF:
+		return
+	for i in cols:
+		var off := (i - (cols - 1) * 0.5)
+		var p := Vector2(at.x + off * (cw + 0.02), at.y) if along_x else Vector2(at.x, at.y + off * (cd + 0.02))
+		var hgt := 2 + int(gen.rnd(gx, gz, 950 + i) * 3.0)
+		for h in hgt:
+			var jit := (gen.rnd(gx, gz, 960 + i * 8 + h) - 0.5) * (0.0 if h == 0 else 0.06)
+			var box := _put(k, "crate", Vector3(p.x, f + h * 0.254, p.y), (PI * 0.5 if turn else 0.0) + jit, true)
+			if h == 0:
+				_footprint(k, box, 0.45)
+	blocked.append(Rect2(at.x - w * 0.5, at.y - d * 0.5, w, d))
+
+
+## Cement bags dropped in a pile, roughly squared up; now and
+## then the old wooden chest beside them.
+func _bag_pile(li: int, lj: int, blocked: Array) -> void:
+	var gx := rx0 + li
+	var gz := rz0 + lj
+	var k := li + lj * W
+	var f := fl(li, lj)
+	var at := _spot(li, lj, 0.9, 0.9, blocked, 970)    # a bag turned any way, jittered
+	if at == Vector2.INF:
+		return
+	var n := 2 + int(gen.rnd(gx, gz, 971) * 3.0)
+	var yaw0 := gen.rnd(gx, gz, 972) * PI
+	var all := Rect2(at.x - 0.39, at.y - 0.39, 0.78, 0.78)
+	for i in n:
+		var yaw := yaw0 + (gen.rnd(gx, gz, 973 + i) - 0.5) * 0.35
+		var box := _put(k, "bag", Vector3(at.x + (gen.rnd(gx, gz, 980 + i) - 0.5) * 0.08, f + i * 0.16,
+				at.y + (gen.rnd(gx, gz, 985 + i) - 0.5) * 0.08), yaw, true)
+		all = all.merge(Rect2(box.position.x, box.position.z, box.size.x, box.size.z))
+		if i == 0:
+			_footprint(k, box, 0.45)
+	blocked.append(all.grow(0.04))
+	if gen.rnd(gx, gz, 990) < 0.3:
+		var turn := gen.rnd(gx, gz, 991) < 0.5
+		var w := 1.17 if turn else 0.53
+		var d := 0.53 if turn else 1.17
+		var c2 := _spot(li, lj, w + 0.06, d + 0.06, blocked, 992)
+		if c2 != Vector2.INF:
+			var box := _put(k, "chest", Vector3(c2.x, f, c2.y), (PI * 0.5 if turn else 0.0) + (PI if gen.rnd(gx, gz, 993) < 0.5 else 0.0), true)
+			_footprint(k, box, 0.5)
+
+
+## A shelving unit with its back to one of the cell's walls, a few things
+## on its shelves. False if none fits there.
+func _plan_shelf(li: int, lj: int, walls: Array, e: Array, blocked: Array) -> bool:
+	var gx := rx0 + li
+	var gz := rz0 + lj
+	var k := li + lj * W
+	var f := fl(li, lj)
+	var xa := gx * CELL
+	var za := gz * CELL
+	var w: int = walls[int(gen.rnd(gx, gz, 1001) * walls.size())]
+	var r := gen.rnd(gx, gz, 1002)
+	var name := "rack" if r < 0.5 else ("shelf1" if r < 0.85 else "shelf3")
+	var m := PropLib.mesh(name)
+	if m.is_empty():
+		return false
+	var width: float = (m.hi as Vector3).x - (m.lo as Vector3).x
+	var depth: float = (m.hi as Vector3).z - (m.lo as Vector3).z
+	# Into the cell from that wall, and along it.
+	var nrm: Vector3 = [Vector3(1, 0, 0), Vector3(-1, 0, 0), Vector3(0, 0, 1), Vector3(0, 0, -1)][w]
+	var face: float = [xa + T, xa + CELL - T, za + T, za + CELL - T][w]
+	# The wall's free length: less the walls across its ends and the columns.
+	var ends: Array = [[e[2], e[3]], [e[2], e[3]], [e[0], e[1]], [e[0], e[1]]][w]
+	var a0 := (T if ends[0] != WorldGen.E_OPEN else 0.0) + 0.04
+	var a1 := CELL - (T if ends[1] != WorldGen.E_OPEN else 0.0) - 0.04
+	var base := za if w < 2 else xa
+	for b in blocked:
+		var rb := b as Rect2
+		# a column at one end of this wall
+		var lo := (rb.position.y if w < 2 else rb.position.x) - base
+		var hi := (rb.end.y if w < 2 else rb.end.x) - base
+		var across: float = (rb.position.x if w < 2 else rb.position.y)
+		var across2: float = (rb.end.x if w < 2 else rb.end.y)
+		if across <= face + depth + 0.05 and across2 >= face - depth - 0.05:
+			if lo <= a0:
+				a0 = maxf(a0, hi + 0.02)
+			elif hi >= a1:
+				a1 = minf(a1, lo - 0.02)
+	if a1 - a0 < width:
+		if name != "shelf3":
+			return false
+		name = "rack"
+		m = PropLib.mesh(name)
+		width = (m.hi as Vector3).x - (m.lo as Vector3).x
+		depth = (m.hi as Vector3).z - (m.lo as Vector3).z
+		if a1 - a0 < width:
+			return false
+	var along := a0 + width * 0.5 + (a1 - a0 - width) * gen.rnd(gx, gz, 1003)
+	var back := face + (nrm.x + nrm.z) * (depth * 0.5 + 0.03)
+	var pos := Vector3(back, f, base + along) if w < 2 else Vector3(base + along, f, back)
+	var yaw := atan2(nrm.x, nrm.z)
+	var box := _put(k, name, pos, yaw, true)
+	_footprint(k, box, 0.4)
+	blocked.append(Rect2(box.position.x, box.position.z, box.size.x, box.size.z))
+	# Things on the shelves (and under the lowest).
+	var xf := Transform3D(Basis(Vector3.UP, yaw), pos)
+	var tops: Array = PropLib.SHELVES.get(name, [])
+	var levels := [0.0] + tops if name == "rack" else tops
+	for i in levels.size():
+		var y: float = levels[i]
+		var q := gen.rnd(gx, gz, 1010 + i)
+		if q < 0.3:
+			continue
+		var room := (float(levels[i + 1]) if i + 1 < levels.size() else 9.0) - y - 0.04
+		var things := []
+		if q < 0.55 and room > 0.35:
+			things = [["box", 0.52, PI * 0.5]]
+			if width > 1.0 or gen.rnd(gx, gz, 1020 + i) < 0.4:
+				things.append(["box", 0.39, gen.rnd(gx, gz, 1030 + i) * 0.1 - 0.05])
+		elif q < 0.75 and room > 0.27:
+			things = [["crate", 0.506, 0.0]]
+		elif q < 0.9 and room > 0.2:
+			things = [["bag", 0.7, PI * 0.5]]
+		else:
+			things = [["box", 0.39, 0.05]]
+		var used := 0.0
+		for t in things:
+			used += float(t[1]) + 0.04
+		if used > width - 0.08:
+			things = [things[0]]
+			used = float(things[0][1]) + 0.04
+		var x := -used * 0.5 + (width - 0.08 - used) * (gen.rnd(gx, gz, 1040 + i) - 0.5)
+		for t in things:
+			var tw := float(t[1])
+			var local := Vector3(x + tw * 0.5, y + 0.003, -0.01 + (gen.rnd(gx, gz, 1050 + i) - 0.5) * 0.04)
+			_put(k, t[0], xf * local, yaw + float(t[2]) + (gen.rnd(gx, gz, 1060 + i) - 0.5) * 0.1, false)
+			x += tw + 0.04
+	return true
+
+
+## Emits the props planned in a cell, each lit from six samples of the bake
+## round it: one per side (in the cell, off the walls), from above dimmed
+## when it's under something.
+func _emit_props(li: int, lj: int) -> void:
+	var list: Array = _plan.get(li + lj * W, [])
+	if list.is_empty():
+		return
+	var xa := (rx0 + li) * CELL
+	var za := (rz0 + lj) * CELL
+	var lo_c := Vector3(xa + T + 0.06, -1e9, za + T + 0.06)
+	var hi_c := Vector3(xa + CELL - T - 0.06, 1e9, za + CELL - T - 0.06)
+	var b := buf(MAT_PROPS)
+	var dirs := [Vector3.RIGHT, Vector3.LEFT, Vector3.UP, Vector3.DOWN, Vector3.BACK, Vector3.FORWARD]
+	for it in list:
+		var lo: Vector3 = it[2]
+		var hi: Vector3 = it[3]
+		var ctr := (lo + hi) * 0.5
+		var ext := (hi - lo) * 0.5
+		var cube := []
+		var share := 0.0
+		var sd := 0.0
+		for d in 6:
+			var dv: Vector3 = dirs[d]
+			var sp := (ctr + dv * (ext + Vector3.ONE * 0.06)).clamp(lo_c, hi_c)
+			_cur_cell = Vector2(xa + CELL * 0.5, za + CELL * 0.5)
+			var l := shade(sp, dv)
+			if d == 2:
+				share = l.a
+				sd = _seed
+				l = l * float(it[5])
+			elif float(it[5]) < 1.0 and d != 3:
+				l = l * 0.75
+			cube.append(Color(l.r, l.g, l.b, 0.0))
+		var m := PropLib.mesh(it[0])
+		b.append_mesh(m, it[1], cube, share, sd, lo.y, 0.12 if lo.y <= fl(li, lj) + 0.02 else 0.05)
+		if it[4]:
+			_col_box(lo, hi)
+
+
+## Floor texels under and round the props standing on it: x = occlusion of
+## the bounce light, y = of the direct light (under them and in a soft ring
+## of 0.35 m round them).
+func _prop_ao(p: Vector3) -> Vector2:
+	var i := floori(p.x / CELL) - rx0
+	var j := floori(p.z / CELL) - rz0
+	var ao := 1.0
+	var dr := 1.0
+	for dj in range(-1, 2):
+		for di in range(-1, 2):
+			if i + di < 0 or j + dj < 0 or i + di >= W or j + dj >= W:
+				continue
+			var list: Array = _pfp.get((i + di) + (j + dj) * W, [])
+			for fp in list:
+				var lo: Vector3 = fp[0]
+				var hi: Vector3 = fp[1]
+				var dx := maxf(maxf(lo.x - p.x, p.x - hi.x), 0.0)
+				var dz := maxf(maxf(lo.z - p.z, p.z - hi.z), 0.0)
+				var d := sqrt(dx * dx + dz * dz)
+				if d > 0.6:
+					continue
+				var s: float = fp[2]
+				ao *= 1.0 - s * (1.0 - smoothstep(0.0, 0.6, d))
+				# The lamps hang high: a soft contact shadow round the base.
+				if d < 0.35:
+					dr *= 1.0 - s * 0.7 * (1.0 - smoothstep(0.0, 0.35, d))
+	return Vector2(ao, dr)
 
 
 # ------------------------------------------------------------------ edges ---

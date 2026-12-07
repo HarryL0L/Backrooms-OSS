@@ -11,7 +11,8 @@ extends Node3D
 ##    line up: lean into one long enough and you clip through it, out of this
 ##    part of the halls entirely (`noclipped`);
 ##  - plastic trash bins and buckets left against the walls, as in the photo
-##    the place is known from;
+##    the place is known from, often a wet floor sign put out by them;
+##  - fire alarm pull stations beside the doors under the exit signs;
 ##  - things that copy an ordinary building and get it slightly wrong: exit
 ##    signs with the letters out of order, door plaques that make no sense,
 ##    doors with no doorway behind them (handle on the hinge side, or at knee
@@ -22,6 +23,8 @@ extends Node3D
 ##    go, the worse the copy gets, until things stick out of the walls, sink
 ##    into the floor and hang from the ceiling.
 ## Built per REGION x REGION cells on worker threads, one MultiMesh each.
+## The clock, the pull stations and the wet floor signs are real models
+## (PropLib: Poly Haven scans, CC0, see assets/props/LICENSE.md).
 
 signal floor_gave_way
 signal noclipped
@@ -36,7 +39,10 @@ const EXIT_ODD := ["EXTI", "EIXT", "XIT", "TIXE", "EXIT EXIT", "EXI"]
 const PLAQUE_TEXT := ["ROOM 0", "214", "STAFF ONLY", "OFFICE", "STORAGE", "MEETING ROOM", "RESTROOM", "WAITING", "PRIVATE"]
 const PLAQUE_ODD := ["ROOM 00", "ROOM -1", "STAFF OLNY", "OFIFCE", "STORGAE", "MEETNG ROOM", "WAITNG", "1/2", "PIRVATE",
 		"NO EXIT", "THIS WAY", "ROOM ROOM", ""]
-enum { BIN, BUCKET, CAR, SUV }
+enum { BIN, BUCKET, CAR, SUV, WET }
+## Wall-hung models (LobbyDetails `walls`).
+const WALL_MODELS := ["wall_clock", "fire_alarm"]
+const WALL_LIFT := 1.5
 ## SUV paint (linear): the original taupe, silver, black, navy, white, dark red, dark green.
 const SUV_PAINT := [Color(0.32, 0.29, 0.25), Color(0.45, 0.46, 0.47), Color(0.02, 0.02, 0.022), Color(0.015, 0.025, 0.08),
 		Color(0.7, 0.7, 0.68), Color(0.18, 0.01, 0.012), Color(0.04, 0.07, 0.05)]
@@ -134,6 +140,8 @@ func _build_parts(res: Dictionary) -> Node3D:
 		put.call("fakes", f[1], f)
 	for sg in res.get("signs", []):
 		put.call("signs", sg[0], sg)
+	for wl in res.get("walls", []):
+		put.call("walls", wl[1], wl)
 	var sp: Vector3 = res.get("sodden", Vector3.INF)
 	if sp != Vector3.INF:
 		put.call("sodden", sp, sp)
@@ -201,6 +209,7 @@ static func _compute(g: WorldGen, r: Vector2i, res: Dictionary) -> void:
 	var props := []            # [position, kind, light, yaw]
 	var fakes := []            # [kind, face, normal, along, light, variant]
 	var signs := []            # [position, normal, text, exit?, light]
+	var walls := []            # [model (WALL_MODELS), position on the wall, normal, light]
 	var stairs_done := false
 	var dirs := [Vector3(1, 0, 0), Vector3(-1, 0, 0), Vector3(0, 0, 1), Vector3(0, 0, -1)]
 	for j in REGION:
@@ -245,6 +254,12 @@ static func _compute(g: WorldGen, r: Vector2i, res: Dictionary) -> void:
 					if sr < 0.07:
 						var t: String = EXIT_ODD[rng.randi() % EXIT_ODD.size()] if wrong else "EXIT"
 						signs.append([fd + Vector3.UP * (top + 0.22) + nd * 0.03, nd, t, true, light])
+						# A pull station beside the door, at 1.2 m (its own
+						# hash, so nothing else here moves).
+						if edges[k] == WorldGen.E_DOOR and g.rnd(gx * 4 + k, gz, 1301) < 0.6:
+							var sd := 1.0 if g.rnd(gx * 4 + k, gz, 1302) < 0.5 else -1.0
+							var off: float = WorldGen.DOOR_W[edges[k]] * 0.5 + 0.22
+							walls.append([1, fd + Vector3(-nd.z, 0, nd.x) * off * sd + Vector3.UP * 1.2 - nd * 0.005, nd, light])
 					elif sr < 0.14 and edges[k] == WorldGen.E_DOOR:
 						var side := Vector3(-nd.z, 0, nd.x) * (0.85 if rng.randf() < 0.5 else -0.85)
 						var t: String = PLAQUE_ODD[rng.randi() % PLAQUE_ODD.size()] if wrong else PLAQUE_TEXT[rng.randi() % PLAQUE_TEXT.size()]
@@ -308,7 +323,15 @@ static func _compute(g: WorldGen, r: Vector2i, res: Dictionary) -> void:
 						off = -0.02 if rng.randf() < 0.5 else off
 						sink = rng.randf_range(0.0, 0.25)
 						tilt = Vector3(rng.randf_range(-0.25, 0.25), 0, rng.randf_range(-0.25, 0.25))
-					props.append([face + n * off + along * rng.randf_range(-0.7, 0.7) - Vector3.UP * sink, kind, light, rng.randf() * TAU, tilt])
+					var at := face + n * off + along * rng.randf_range(-0.7, 0.7) - Vector3.UP * sink
+					props.append([at, kind, light, rng.randf() * TAU, tilt])
+					# Someone mopped: a wet floor sign put out beside it, open
+					# towards the room (own hash, so nothing else moves).
+					if tilt == Vector3.ZERO and g.rnd(gx * 4 + k, gz, 1303) < (0.55 if kind == BUCKET else 0.2):
+						var sd := 1.0 if g.rnd(gx * 4 + k, gz, 1304) < 0.5 else -1.0
+						var wp := face + n * (0.45 + 0.15 * g.rnd(gx * 4 + k, gz, 1305)) + along * clampf((at - face).dot(along) + sd * 0.55, -0.85, 0.85)
+						var yaw := atan2(n.x, n.z) + (g.rnd(gx * 4 + k, gz, 1306) - 0.5) * 0.9
+						props.append([Vector3(wp.x, 0.0, wp.z), WET, light, yaw, Vector3.ZERO])
 				# Doors to nowhere, and stairs into the ceiling.
 				var fr := rng.randf()
 				if fr < 0.006 * cx:
@@ -325,6 +348,11 @@ static func _compute(g: WorldGen, r: Vector2i, res: Dictionary) -> void:
 				if tile < 0:
 					continue
 				var p := face + along * rng.randf_range(-0.8, 0.8) + Vector3.UP * h
+				if tile == CLOCK:
+					# The real clock (its dial repainted: thirteen marks, no
+					# hands), hung on the wall.
+					walls.append([0, p - n * 0.005, n, light])
+					continue
 				var up := Vector3.DOWN if flip else Vector3.UP
 				var ax := -along if flip else along
 				items.append([Transform3D(Basis(ax * size.x, up * size.y, n), p), tile, light])
@@ -345,6 +373,7 @@ static func _compute(g: WorldGen, r: Vector2i, res: Dictionary) -> void:
 	res["props"] = props
 	res["fakes"] = fakes
 	res["signs"] = signs
+	res["walls"] = walls
 
 
 func _build(res: Dictionary) -> Node3D:
@@ -403,7 +432,41 @@ func _build(res: Dictionary) -> Node3D:
 		_build_fake(root, f)
 	for s in res.get("signs", []):
 		_build_sign(root, s)
+	var walls: Array = res.get("walls", [])
+	if walls.size() > 0:
+		_build_walls(root, walls)
 	return root
+
+
+## The clocks and pull stations (one MultiMesh per model).
+func _build_walls(root: Node3D, walls: Array) -> void:
+	for kind in WALL_MODELS.size():
+		var list := walls.filter(func(e: Array) -> bool: return e[0] == kind)
+		if list.is_empty():
+			continue
+		var mesh := PropLib.model(WALL_MODELS[kind])
+		if mesh == null:
+			continue
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		mm.mesh = mesh
+		mm.instance_count = list.size()
+		for i in list.size():
+			var e: Array = list[i]
+			var n: Vector3 = e[2]
+			mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, atan2(n.x, n.z)), e[1]))
+			# Brighter by what real_prop's shading takes off a face that
+			# looks sideways (0.62 + 0.38 up): lit like the wall it's on.
+			var lv: float = minf(float(e[3]) * 1.6, 1.0) * WALL_LIFT
+			mm.set_instance_color(i, Color(lv, lv, lv))
+			_relight_add(root, ["mm", mm, (e[1] as Vector3) - Vector3.UP * 0.6 + n * 0.3, i, Color(WALL_LIFT, WALL_LIFT, WALL_LIFT)])
+		var mi := MultiMeshInstance3D.new()
+		mi.multimesh = mm
+		mi.material_override = PropLib.material(WALL_MODELS[kind], 0.5 if kind == 0 else 0.7)
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visibility_range_end = 30.0
+		root.add_child(mi)
 
 
 ## A door that isn't one (no doorway behind it), or stairs into the ceiling.
@@ -672,6 +735,32 @@ func _build_props(root: Node3D, props: Array) -> void:
 	for e in props:
 		if e[1] == CAR or e[1] == SUV:
 			_build_car(root, body, e)
+	var wet := props.filter(func(e: Array) -> bool: return e[1] == WET)
+	if not wet.is_empty() and PropLib.model("wet_floor_sign") != null:
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		mm.mesh = PropLib.model("wet_floor_sign")
+		mm.instance_count = wet.size()
+		for i in wet.size():
+			var e: Array = wet[i]
+			mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, e[3]), e[0]))
+			var lv: float = minf(float(e[2]) * 1.6, 1.0)
+			mm.set_instance_color(i, Color(lv, lv, lv))
+			_relight_add(root, ["mm", mm, e[0], i, Color.WHITE])
+			# (0.30 x 0.36 at the foot, 0.63 tall: an A-frame)
+			var cs := CollisionShape3D.new()
+			var bs := BoxShape3D.new()
+			bs.size = Vector3(0.3, 0.63, 0.36)
+			cs.shape = bs
+			cs.transform = Transform3D(Basis(Vector3.UP, e[3]), e[0] + Vector3.UP * 0.315)
+			body.add_child(cs)
+		var wmi := MultiMeshInstance3D.new()
+		wmi.multimesh = mm
+		wmi.material_override = PropLib.material("wet_floor_sign", 0.8)
+		wmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		wmi.visibility_range_end = 40.0
+		root.add_child(wmi)
 	for kind in 2:
 		var list := props.filter(func(e: Array) -> bool: return e[1] == kind)
 		if list.is_empty():
