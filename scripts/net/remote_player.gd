@@ -240,32 +240,41 @@ func _process(delta: float) -> void:
 	_light_t -= delta
 	if _light_t <= 0.0 and gen:
 		_light_t = 0.3
-		var c: Color
-		if in_level != "" and level:
-			c = level.light_at(pos + Vector3.UP * 1.2)
-		elif in_mall:
-			c = Color(0.55, 0.53, 0.5)            # same as the mannequins there
-		elif in_field:
-			c = Color(0.32, 0.34, 0.38)           # sky light; the sun adds the rest
+		var env: Variant = env_at(gen, pos, level if in_level != "" else null, in_mall, in_field)
+		if env is PackedColorArray:
+			model.set_env_cube(env)
+			_light_t = 0.1
 		else:
-			# Lamps further out light big open halls too (the old 2-cell
-			# search left people black in the middle of a lit room), and
-			# never darker than the level's own ambient, plus a little so
-			# you can always make out a fellow wanderer.
-			var cl := gen.cell_of(pos)
-			var bio := gen.biome_at(cl.x, cl.y)
-			var lv := gen.light_level_near(pos + Vector3.UP * 1.2, 4)
-			var floor_v := 0.09 if bio == WorldGen.DARK else 0.16
-			var tint: Color = WorldGen.BOUNCE_TINT[bio].lerp(Color.WHITE, 0.5)
-			c = tint * clampf(lv * 0.4, floor_v, 1.1) + WorldGen.AMBIENT[bio] * 2.0
-			if ChunkBuilder.lucid and ChunkManager.current != null:
-				# L.U.C.I.D.: the probe grid (with the lamps' flicker).
-				var cube := ChunkManager.current.light_cube(pos + Vector3.UP * 1.1)
-				if cube.size() == 6:
-					model.set_env_cube(cube)
-					_light_t = 0.1
-					return
-		model.set_env_light(c)
+			model.set_env_light(env)
+
+
+## The light on someone standing at `pos` (feet): a Color for
+## set_env_light(), or under L.U.C.I.D. in the Backrooms the probe grid's
+## ambient cube (6 colours, with the lamps' flicker) for set_env_cube().
+## level: the side level they are in, if any. Also lights your own hand and
+## radar (game.gd).
+static func env_at(gen: WorldGen, pos: Vector3, level: SideLevel, in_mall: bool, in_field: bool) -> Variant:
+	if level:
+		return level.light_at(pos + Vector3.UP * 1.2)
+	if in_mall:
+		return Color(0.55, 0.53, 0.5)            # same as the mannequins there
+	if in_field:
+		return Color(0.32, 0.34, 0.38)           # sky light; the sun adds the rest
+	if ChunkBuilder.lucid and ChunkManager.current != null:
+		# L.U.C.I.D.: the probe grid (with the lamps' flicker).
+		var cube := ChunkManager.current.light_cube(pos + Vector3.UP * 1.1)
+		if cube.size() == 6:
+			return cube
+	# Lamps further out light big open halls too (the old 2-cell search left
+	# people black in the middle of a lit room), and never darker than the
+	# level's own ambient, plus a little so you can always make out a fellow
+	# wanderer.
+	var cl := gen.cell_of(pos)
+	var bio := gen.biome_at(cl.x, cl.y)
+	var lv := gen.light_level_near(pos + Vector3.UP * 1.2, 4)
+	var floor_v := 0.09 if bio == WorldGen.DARK else 0.16
+	var tint: Color = WorldGen.BOUNCE_TINT[bio].lerp(Color.WHITE, 0.5)
+	return tint * clampf(lv * 0.4, floor_v, 1.1) + WorldGen.AMBIENT[bio] * 2.0
 
 
 ## The contact shadow stays on the floor under them (it doesn't fly up when

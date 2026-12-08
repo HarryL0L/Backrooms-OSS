@@ -40,6 +40,7 @@ var net: Net
 var mp_menu: MultiplayerMenu
 var _remotes := {}               # peer id -> RemotePlayer
 var radar: Radar
+var _radar_light_t := 0.0
 var _net_t := 0.0
 var _built_lightmaps := true
 var _built_rays := true
@@ -1970,6 +1971,17 @@ func _update_radar(delta: float) -> void:
 	elif _in_side and side:
 		var lc := side.light_at(player.global_position + Vector3.UP * 1.2)
 		light = (lc.r + lc.g + lc.b) / 3.0
+	# The device and your hand lit like the world where you stand (as the
+	# other players' suits are, RemotePlayer.env_at).
+	_radar_light_t -= delta
+	if radar.visible or radar.shown:
+		if _radar_light_t <= 0.0 and gen:
+			_radar_light_t = 0.1
+			var env: Variant = RemotePlayer.env_at(gen, player.global_position, side if _in_side else null, _in_mall, _in_field)
+			if env is PackedColorArray:
+				radar.set_env_cube(env)
+			else:
+				radar.set_env_light(env)
 	radar.update(delta, player, others, light)
 
 

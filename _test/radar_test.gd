@@ -9,8 +9,11 @@ var base: Vector3
 var shots := 0
 # `-- realistic [dir]`: the Realistic preset (in memory, not saved), a fixed
 # seed, shots to dir, and first two shots of the other player standing in the
-# hall facing you (1.5 m and 3 m away).
+# hall facing you (1.5 m and 3 m away). `-- realistic <dir> dark`: the same
+# from a spot in the Unlit Halls (the hand and device in the dark), the last
+# shot with the flashlight on.
 var realistic := false
+var dark := false
 
 func _ready():
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -19,6 +22,7 @@ func _ready():
 		realistic = true
 		if args.size() >= 2:
 			out = args[1]
+		dark = args.size() >= 3 and args[2] == "dark"
 		Settings.values.merge(Settings.preset_values(Settings.REALISTIC), true)
 		Settings.values["graphics/preset"] = Settings.REALISTIC
 		Settings.apply()
@@ -49,6 +53,14 @@ func _process(delta):
 			if game.state == game.State.PLAYING:
 				game.hud.set_fade(0.0)
 				game.net.active = true
+				if dark:
+					_to_dark()
+					step = 10; t = 0
+					return
+				base = game.player.global_position
+				step = 2; t = 0
+		10:
+			if t > 5.0 and game.chunks.is_area_ready(game.player.global_position, 1):
 				base = game.player.global_position
 				step = 2; t = 0
 		2:
@@ -82,7 +94,35 @@ func _process(delta):
 					shot("raise_%d" % int(f * 100))
 			if t > 3.0 and shots == 0:
 				shot("crouch"); shots = 1
+				if dark:
+					game.player.set_flashlight(true)
 			if t > 4.32 and shots == 1:
 				shot("jump"); shots = 2
 			if t > 5.0:
 				get_tree().quit()
+
+
+## The darkest of the first spots in the Unlit Halls with room around them
+## (as dark_test).
+func _to_dark():
+	var g = game.gen
+	var best := Vector2i.ZERO
+	var best_l := INF
+	var n := 0
+	for r in range(4, 300, 3):
+		for k in 24:
+			var a := k * TAU / 24.0
+			var c: Vector2i = g.spawn_cell + Vector2i(int(cos(a) * r), int(sin(a) * r))
+			if g.biome_at(c.x, c.y) == WorldGen.DARK and not g.is_solid(c.x, c.y, 3) and g.biome_at(c.x + 3, c.y) == WorldGen.DARK and g.biome_at(c.x - 3, c.y) == WorldGen.DARK:
+				var lv: float = g.light_level_near(Vector3((c.x + 0.5) * 2.4, 1.2, (c.y + 0.5) * 2.4), 4)
+				if lv < best_l:
+					best_l = lv
+					best = c
+				n += 1
+		if n >= 80:
+			break
+	if best_l == INF:
+		print("no dark spot")
+		return
+	game.player.teleport(Vector3((best.x + 0.5) * 2.4, 0.05, (best.y + 0.5) * 2.4), 0.0, -0.1)
+	print("dark spot ", best, " light ", best_l)

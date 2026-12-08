@@ -47,7 +47,8 @@ func _ready() -> void:
 
 # --------------------------------------------------------------- materials ---
 ## The suit's material ("hazmat_suit"), or one of the plain code-built
-## materials the first-person glove and sleeve use (radar.gd).
+## materials (shaders/hazmat.gdshader; nothing uses them now that the
+## first-person glove and sleeve are modelled, assets/radar).
 static func _mat(key: String) -> Material:
 	if _mats.has(key):
 		return _mats[key]
@@ -130,7 +131,7 @@ func set_tag(t: String) -> void:
 ## Materials to pre-compile during loading.
 static func warm_materials() -> Array[Material]:
 	var out: Array[Material] = []
-	for k in ["hazmat_suit", "suit", "rubber"]:
+	for k in ["hazmat_suit"]:
 		out.append(_mat(k))
 	return out
 

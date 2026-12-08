@@ -19,3 +19,6 @@ _test/levels/*.uid
 
 # Side level assets keep their import settings (VRAM compression, mipmaps).
 !assets/levels/**/*.import
+# The first-person radar too (VRAM compression, 512 px normal maps and hand
+# atlas, no LODs): the APK size depends on them.
+!assets/radar/*.import

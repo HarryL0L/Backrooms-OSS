@@ -3,8 +3,8 @@ hazmat glove and sleeve holding it, built high to low.
 
 The device (an original design, the "OSKAVA PLR-7 proximity locator"): an
 injection-moulded dark olive case in two halves with a parting line, black
-rubber corner bumpers and side grips, a recessed round screen under a glass
-window in a raised bezel, a stubby rubber antenna and a rotary knob on top,
+rubber corner bumpers and side grips, a recessed round screen in a raised
+bezel (no separate glass: the game's screen shader fakes its reflection), a stubby rubber antenna and a rotary knob on top,
 three rubber keys, a status LED, a lanyard eyelet on a bumper, a battery
 door with a sliding latch on the back, Phillips screws, worn paint and
 scuffs, stencilled markings (drawn here with a segment font, no font files).
@@ -41,8 +41,11 @@ Pipeline (Blender as a Python module):
      layout, so it is also the GLB's occlusion and metal/rough map).
   5. Exported: radar_device.glb (materials: radar_body = the atlas,
      radar_screen = the screen disc with UV 0..1 over the radar shader's
-     square, so that UV*2-1 has length 1 at SCREEN_R, radar_glass = the
-     window) and radar_hand.glb (one material, radar_hand).
+     square, so that UV*2-1 has length 1 at SCREEN_R) and radar_hand.glb
+     (one material, radar_hand), with their textures for the previews.
+     The game's copy goes to <out dir>/game (copied to assets/radar): the
+     same GLBs without images, and per atlas *_alb.jpg and *_nrm.jpg
+     (rg = normal, b = roughness) as the suit's (see game_maps()).
 
 Run:
   /tmp/claude-0/bpyenv/bin/python -I tools/blender/radar_device.py <download dir> <out dir> [stage] [old shot]
@@ -395,11 +398,7 @@ def build_screen(n=40):
     lp = m.addn(circle_pts(SC, SR, n, SZ))
     m.fan(lp, m.add([SC[0], SC[1], SZ]), "screen")
     m.orient("screen", ("dir", [0, 0, 1]))
-    g = Mesh()
-    lp = g.addn(circle_pts(SC, SR + 0.0008, n, GLASS_Z))
-    g.fan(lp, g.add([SC[0], SC[1], GLASS_Z]), "glass")
-    g.orient("glass", ("dir", [0, 0, 1]))
-    return m, g
+    return m
 
 
 def corner_path(sx, sy, n_arc, n_ext):
@@ -1519,12 +1518,12 @@ def unwrap(ob, m, smart, weights, skip=(), smart_angle=52):
 
 
 def screen_uvs(ob, m):
-    """The screen and glass discs: UV 0..1 over the radar shader's square,
+    """The screen disc: UV 0..1 over the radar shader's square,
     UV*2-1 of length 1 at SCREEN_R (glTF's v runs down, Blender's up)."""
     me = ob.data
     uv = me.uv_layers.active.data
     for poly in me.polygons:
-        if m.fp[poly.index] not in ("screen", "glass"):
+        if m.fp[poly.index] != "screen":
             continue
         for li in poly.loop_indices:
             p = m.v[me.loops[li].vertex_index]
@@ -1901,25 +1900,28 @@ def compose_hand(bk, labels, m_per_uv, size=ATLAS):
     rb_l = lum(rb_c)
     rub = np.dstack([np.full((size, size), 0.034) * (0.75 + 0.5 * (rb_l - rb_l.mean()) * 4 + 0.25)] * 3)
     rub[:, :, 2] *= 1.05
-    put(idm == ID["glove"], rub * 0.85, np.clip(0.56 + (rb_r - rb_r.mean()) * 0.6, 0.35, 0.85), rb_n, 0.8)
+    # black rubber (darker than the suit's own gloves: under the Backrooms'
+    # warm light the suit's value read grey), a little rougher
+    put(idm == ID["glove"], rub * 0.55, np.clip(0.64 + (rb_r - rb_r.mean()) * 0.6, 0.45, 0.9), rb_n, 0.8)
     fb_l = lum(fb_c)
     tape = np.dstack([np.full((size, size), v) for v in hs.lin(np.array([0.58, 0.59, 0.60]))]) * (0.85 + 0.3 * (fb_l - fb_l.mean()) * 3 + 0.15)[:, :, None]
     put(idm == ID["tape"], tape, np.clip(0.42 + (fb_r - fb_r.mean()) * 0.4, 0.3, 0.7), fb_n, 0.35)
+    gm = idm == ID["glove"]
     alb *= (0.26 + 0.74 * ao)[:, :, None]
-    alb *= (1 - 0.22 * cav)[:, :, None]
+    alb *= (1 - 0.22 * cav - 0.4 * cav * gm)[:, :, None]     # the knuckle creases deeper on the glove
     n1 = hs.vnoise(size, 6, 11)
     n2 = hs.vnoise(size, 24, 12)
     grime_col = hs.lin(np.array([0.33, 0.29, 0.22]))
     g_amt = dirt * (0.35 + 0.65 * np.clip((n1 - 0.35) * 2.2, 0, 1)) * (0.45 + 0.55 * np.clip(cav * 1.5 + (1 - ao) * 1.2, 0, 1))
     g_amt += 0.10 * np.clip(cav * 2 - 0.3, 0, 1)
     g_amt = np.clip(g_amt * (0.6 + 0.6 * n2), 0, 0.7)
-    gk = np.where(idm == ID["glove"], g_amt * 0.35, g_amt * 0.6)
+    gk = np.where(gm, g_amt * 0.15, g_amt * 0.6)               # (pale grime greys black rubber)
     alb = alb * (1 - gk[:, :, None]) + grime_col * gk[:, :, None] * (0.6 + 0.4 * ao[:, :, None])
     rough = rough + gk * 0.35
-    # rubber worn shiny on the finger pads and knuckles
-    gm = idm == ID["glove"]
+    # rubber worn shiny on the finger pads and knuckles, rougher in the creases
     rough -= 0.10 * edge * gm
-    alb *= (1 + 0.35 * edge * gm)[:, :, None]
+    rough += 0.12 * cav * gm
+    alb *= (1 + 0.25 * edge * gm)[:, :, None]
     return finish(alb, rough, np.zeros((size, size)), ao, nrm, det, dk, used, size)
 
 
@@ -1983,17 +1985,8 @@ def screen_material(mock_path):
     return mt
 
 
-def glass_material():
-    mt = bpy.data.materials.new("radar_glass")
-    mt.use_nodes = True
-    bs = mt.node_tree.nodes["Principled BSDF"]
-    bs.inputs["Base Color"].default_value = (0.02, 0.025, 0.025, 1)
-    bs.inputs["Roughness"].default_value = 0.04
-    bs.inputs["Alpha"].default_value = 0.18
-    return mt
-
-
-def export(ob, path):
+def export(ob, path, images=True):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     for mt in ob.data.materials:
         mt.use_backface_culling = True          # glTF doubleSided = false
     bpy.ops.object.select_all(action="DESELECT")
@@ -2005,8 +1998,23 @@ def export(ob, path):
     bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True, export_apply=False,
                               export_texcoords=True, export_normals=True, export_tangents=True,
                               export_vertex_color="NONE", export_skins=False, export_animations=False,
-                              export_materials="EXPORT", export_image_format="AUTO", export_yup=True)
+                              export_materials="EXPORT", export_image_format="AUTO" if images else "NONE", export_yup=True)
     log("exported", path, os.path.getsize(path), "bytes")
+
+
+def game_maps(prefix, alb, nrm, orm):
+    """The game's copy (assets/radar, shaders/radar_device.gdshader), as the
+    suit's: <prefix>_alb.jpg (sRGB albedo, the occlusion already in it) and
+    <prefix>_nrm.jpg (rg = OpenGL normal xy, b = roughness). Metallic (only
+    the screws and the antenna and knob collars) is left out: those parts
+    are dark and glossy in the albedo and roughness already."""
+    d = os.path.join(OUT, "game")
+    os.makedirs(d, exist_ok=True)
+    nr = np.dstack([nrm[:, :, 0], nrm[:, :, 1], orm[:, :, 1]])
+    for kind, a, q in (("alb", alb, 90), ("nrm", nr, 92)):
+        pth = os.path.join(d, "%s_%s.jpg" % (prefix, kind))
+        Image.fromarray((np.clip(a, 0, 1) * 255 + 0.5).astype(np.uint8), "RGB").save(pth, quality=q)
+        log("game map", pth, os.path.getsize(pth), "bytes")
 
 
 def texel_scale(ob, faces):
@@ -2017,7 +2025,7 @@ def texel_scale(ob, faces):
 def build_all():
     """Builds every low and high mesh. Returns dicts of objects/meshes."""
     lowm = device_parts(False)
-    scr, glass = build_screen(48)
+    scr = build_screen(48)
     dev_low = Mesh()
     for k, m in lowm.items():
         dev_low.merge(m)
@@ -2025,7 +2033,7 @@ def build_all():
     cl = Clear(dl)
     fa = forearm_dir()
     log("forearm direction (device frame)", np.round(fa, 3))
-    return lowm, scr, glass, dev_low, dl, cl, fa
+    return lowm, scr, dev_low, dl, cl, fa
 
 
 def place_hand(cl):
@@ -2076,20 +2084,19 @@ W_DEV = {"front": 1.5, "key0": 1.4, "key1": 1.4, "key2": 1.4, "keypad": 1.3, "be
          "ant_collar": 1.1, "knob_collar": 1.1}
 
 
-def build_device(lowm, scr, glass):
+def build_device(lowm, scr):
     dev = Mesh()
     for m in lowm.values():
         dev.merge(m)
     dev.merge(scr)
-    dev.merge(glass)
     ob = to_object(dev, "radar_device")
-    unwrap(ob, dev, SMART_DEV, W_DEV, skip={"screen", "glass"})
+    unwrap(ob, dev, SMART_DEV, W_DEV, skip={"screen"})
     screen_uvs(ob, dev)
     return dev, ob
 
 
 def run_all():
-    lowm, scr, glass, dev_low, dl, cl, fa = build_all()
+    lowm, scr, dev_low, dl, cl, fa = build_all()
     _, ox, oy, ang, tp, extra = place_hand(cl)
     g, fingers, thumb = solve_hand(cl, ox, oy, ang, tp, extra)
     for i, f in enumerate(fingers):
@@ -2097,8 +2104,8 @@ def run_all():
     log("thumb", [(round(a_, 1), round(c * 1000, 2)) for a_, c in thumb[2]], "tip", np.round(thumb[0][-1], 4))
     dl.hide_render = True
     # ---------------------------------------------------------- device
-    dev, dob = build_device(lowm, scr, glass)
-    body = [i for i, p in enumerate(dev.fp) if p not in ("screen", "glass")]
+    dev, dob = build_device(lowm, scr)
+    body = [i for i, p in enumerate(dev.fp) if p != "screen"]
     highs = device_highs()
     work = os.path.join(OUT, "work")
     os.makedirs(work, exist_ok=True)
@@ -2116,15 +2123,17 @@ def run_all():
     mock = os.path.join(OUT, "radar_screen_mock.png")
     radar_mock().save(mock)
     dob.data.materials.clear()
-    for mt in (pbr_material("radar_body", *dpaths), screen_material(mock), glass_material()):
+    for mt in (pbr_material("radar_body", *dpaths), screen_material(mock)):
         dob.data.materials.append(mt)
-    mi = [1 if p == "screen" else 2 if p == "glass" else 0 for p in dev.fp]
+    mi = [1 if p == "screen" else 0 for p in dev.fp]
     dob.data.polygons.foreach_set("material_index", mi)
     for h in highs:
         h.hide_render = True
-    log("device: %d tris (body %d, screen %d, glass %d), %.3f m per atlas width" % (
-        dev.tris(), sum(len(dev.f[i]) - 2 for i in body), scr.tris(), glass.tris(), mpu))
+    log("device: %d tris (body %d, screen %d), %.3f m per atlas width" % (
+        dev.tris(), sum(len(dev.f[i]) - 2 for i in body), scr.tris(), mpu))
     export(dob, os.path.join(OUT, "radar_device.glb"))
+    export(dob, os.path.join(OUT, "game", "radar_device.glb"), images=False)
+    game_maps("radar_device", alb, nrm, orm)
     # ------------------------------------------------------------ hand
     gh = glove_high(g, fingers, thumb, fa)
     set_idc_fn(gh, lambda p: (ID["glove"], 0.0, 0.45))
@@ -2151,6 +2160,8 @@ def run_all():
     hob.data.materials.append(pbr_material("radar_hand", *hpaths))
     log("hand: %d tris (glove %d, sleeve %d, tape %d)" % (hand.tris(), glm.tris(), slm.tris(), tpm.tris()))
     export(hob, os.path.join(OUT, "radar_hand.glb"))
+    export(hob, os.path.join(OUT, "game", "radar_hand.glb"), images=False)
+    game_maps("radar_hand", alb, nrm, orm)
 
 
 # ================================================================ renders ===
@@ -2209,8 +2220,6 @@ def tune_materials(screen_k=2.2):
             continue
         if mt.name.startswith("radar_screen"):
             bs.inputs["Emission Strength"].default_value = screen_k
-        if mt.name.startswith("radar_glass"):
-            bs.inputs["Alpha"].default_value = 0.16
 
 
 def seg_label(img, text, x, y, h, col=(225, 225, 220), anchor="l"):
@@ -2370,8 +2379,8 @@ def main():
     if STAGE == "all":
         run_all()
         return
-    lowm, scr, glass, dev_low, dl, cl, fa = build_all()
-    log("device low tris", dev_low.tris(), {k: m.tris() for k, m in lowm.items()}, "screen", scr.tris(), "glass", glass.tris())
+    lowm, scr, dev_low, dl, cl, fa = build_all()
+    log("device low tris", dev_low.tris(), {k: m.tris() for k, m in lowm.items()}, "screen", scr.tris())
     best = place_hand(cl)
     _, ox, oy, ang, tp, extra = best
     g, fingers, thumb = solve_hand(cl, ox, oy, ang, tp, extra)
