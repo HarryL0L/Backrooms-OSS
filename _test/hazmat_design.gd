@@ -21,18 +21,41 @@ var shots := [
 	["jump_hands", Vector3(1.0, 1.2, 0.9), Vector3(0.2, 1.1, 0.1), 34.0, "jump"],
 	["walk_hands", Vector3(1.2, 1.0, 0.3), Vector3(0.2, 0.95, 0.0), 34.0, "walk"],
 ]
+# `-- compare <dir>`: the before/after set (Realistic preset and grade, same
+# poses and cameras), saved to <dir>.
+var compare_shots := [
+	["front", Vector3(0.0, 1.05, 3.4), Vector3(0, 0.93, 0), 38.0, "idle"],
+	["three_quarter", Vector3(2.2, 1.15, 2.6), Vector3(0, 0.93, 0), 38.0, "idle"],
+	["back", Vector3(-0.8, 1.15, -3.3), Vector3(0, 0.95, 0), 38.0, "idle"],
+	["crouch", Vector3(2.2, 0.95, 2.3), Vector3(0, 0.62, 0), 38.0, "crouch"],
+	["walk", Vector3(2.9, 1.05, 1.4), Vector3(0, 0.9, 0), 38.0, "stride"],
+	["mask_hood", Vector3(0.32, 1.68, 0.78), Vector3(0, 1.6, 0.02), 30.0, "idle"],
+	["glove", Vector3(0.75, 0.95, 0.55), Vector3(0.23, 0.82, 0.0), 28.0, "idle"],
+	["boots", Vector3(0.55, 0.45, 0.95), Vector3(0.0, 0.12, 0.05), 32.0, "idle"],
+]
+var env: Environment
 var i := 0
 var t := 0.0
 
 func _ready():
+	var args := OS.get_cmdline_user_args()
+	var cmp := args.size() >= 2 and args[0] == "compare"
+	if cmp:
+		out = args[1]
+		shots = compare_shots
+		Settings.values.merge(Settings.preset_values(Settings.REALISTIC), true)
+		Settings.values["graphics/preset"] = Settings.REALISTIC
+		Settings.apply()
 	DirAccess.make_dir_recursive_absolute(out)
-	var env := Environment.new()
+	env = Environment.new()
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = Color(0.13, 0.13, 0.14)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.5, 0.5, 0.55)
 	env.ambient_light_energy = 0.55
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	if cmp:
+		EnvironmentFactory.realistic_grade(env, true, 0)
 	var we := WorldEnvironment.new(); we.environment = env; add_child(we)
 	for l in [[Vector3(-0.6, -0.9, -0.5), 1.4, Color(1, 0.97, 0.9)], [Vector3(0.7, -0.3, -0.4), 0.45, Color(0.8, 0.85, 1.0)], [Vector3(0.2, -0.4, 0.9), 0.8, Color(1, 1, 1)]]:
 		var d := DirectionalLight3D.new()
@@ -56,7 +79,9 @@ func _setup():
 	model.crouch = 1.0 if s[4].begins_with("crouch") else 0.0
 	model.air = 1.0 if s[4] == "jump" else 0.0
 	model.position.y = 0.35 if s[4] == "jump" else 0.0
-	if s[4] == "walk" or s[4] == "crouchwalk":
+	if s[4] == "stride":
+		model.pose_walk(PI * 0.5, 1.0, 0.0)          # mid-stride, legs furthest apart
+	elif s[4] == "walk" or s[4] == "crouchwalk":
 		model.pose_walk(0.9, 1.0, 0.0)
 	elif s[4] == "jump":
 		model.pose_walk(0.9, 1.0, 0.6)

@@ -7,16 +7,28 @@ var step := 0
 var t := 0.0
 var base: Vector3
 var shots := 0
+# `-- realistic [dir]`: the Realistic preset (in memory, not saved), a fixed
+# seed, shots to dir, and first two shots of the other player standing in the
+# hall facing you (1.5 m and 3 m away).
+var realistic := false
 
 func _ready():
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	var args := OS.get_cmdline_user_args()
+	if args.size() >= 1 and args[0] == "realistic":
+		realistic = true
+		if args.size() >= 2:
+			out = args[1]
+		Settings.values.merge(Settings.preset_values(Settings.REALISTIC), true)
+		Settings.values["graphics/preset"] = Settings.REALISTIC
+		Settings.apply()
 	DirAccess.make_dir_recursive_absolute(out)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://save.cfg"))
 	game = load("res://scenes/main.tscn").instantiate()
 	add_child(game)
 
-func fake(pos: Vector3, crouch: bool, ground: bool, vy: float, num: int, id: int):
-	game._on_peer_state(id, {"p": pos, "y": 0.0, "x": 0.0, "v": Vector3(0, vy, 0), "f": false, "c": crouch, "g": ground, "fl": false})
+func fake(pos: Vector3, crouch: bool, ground: bool, vy: float, num: int, id: int, yaw := 0.0):
+	game._on_peer_state(id, {"p": pos, "y": yaw, "x": 0.0, "v": Vector3(0, vy, 0), "f": false, "c": crouch, "g": ground, "fl": false})
 	game._remotes[id].number = num
 
 func shot(n):
@@ -29,6 +41,9 @@ func _process(delta):
 		0:
 			if game.state == game.State.MENU:
 				Settings.set_value("graphics/auto_quality", false)
+				if realistic:
+					# The same world every run (before/after comparisons).
+					(game.main_menu.find_child("SeedEdit", true, false) as LineEdit).text = "4242"
 				game.new_game(); step = 1
 		1:
 			if game.state == game.State.PLAYING:
@@ -46,7 +61,18 @@ func _process(delta):
 				var jt := fmod(t - 4.0, 0.9)
 				h = 4.2 * jt - 6.0 * jt * jt
 			var vy := 4.2 - 12.0 * fmod(t - 4.0, 0.9) if jumping else 0.0
-			fake(p + Vector3.UP * maxf(h, 0.0), not jumping, not jumping or h <= 0.0, vy, 42, 5)
+			if realistic and t < 0.9:
+				# Close up first (the suit's detail in the hall's light).
+				fake(base + fwd * 1.5 + right * 0.15, false, true, 0.0, 42, 5, game.player.yaw + PI - 0.5)
+				if t > 0.75 and t - delta <= 0.75:
+					shot("hall_close")
+			elif realistic and t < 1.9:
+				# Standing in the hall, turned towards you (radar down).
+				fake(p, false, true, 0.0, 42, 5, game.player.yaw + PI - 0.6)
+				if t > 1.7 and t - delta <= 1.7:
+					shot("hall")
+			else:
+				fake(p + Vector3.UP * maxf(h, 0.0), not jumping, not jumping or h <= 0.0, vy, 42, 5)
 			fake(base + fwd * 14.0 - right * 9.0, false, true, 0.0, 7, 6)
 			fake(base - fwd * 60.0 + right * 10.0, false, true, 0.0, 3, 7)
 			game.radar.shown = t >= 2.0

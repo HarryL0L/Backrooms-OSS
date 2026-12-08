@@ -1,17 +1,19 @@
 class_name HazmatModel
 extends Node3D
-## A player in a yellow hazmat suit (how other players see you). Built from
-## code on a Skeleton3D: the torso, arms and legs are each one continuous
-## skinned surface, weighted across the bones so shoulders, elbows, hips and
-## knees bend smoothly. Gauntlet gloves with fingers, rubber boots with toe
-## caps, heels and thick soles; a hood with a big visor over a black
-## respirator. About 1.8 m tall; faces +Z. pose_idle()/pose_walk() animate it.
+## A player in a yellow hazmat suit (how other players see you): a baggy
+## one-piece PVC suit with an attached hood round a full-face respirator,
+## taped rubber gloves and boots, a webbing belt and a chest torch. One
+## skinned mesh and one texture atlas (assets/hazmat/hazmat_suit.glb, made by
+## tools/blender/hazmat_suit.py) on a Skeleton3D built here, plus the number
+## stencilled on the back. About 1.8 m tall; faces +Z. pose_idle()/pose_walk()
+## animate it.
 
 ## Stencilled on the back.
 var tag := "07"
 
 var skeleton: Skeleton3D
 var _label: Label3D
+var _body: MeshInstance3D
 
 enum { HIPS, SPINE, CHEST, NECK, HEAD, UARM_L, FARM_L, HAND_L, UARM_R, FARM_R, HAND_R,
 	THIGH_L, SHIN_L, FOOT_L, THIGH_R, SHIN_R, FOOT_R }
@@ -25,7 +27,18 @@ const BONES := [
 	["thigh_r", HIPS, Vector3(0.1, 0.87, 0)], ["shin_r", THIGH_R, Vector3(0.1, 0.47, 0)], ["foot_r", SHIN_R, Vector3(0.1, 0.09, 0)],
 ]
 
+const SUIT_SCENE := "res://assets/hazmat/hazmat_suit.glb"
+const SUIT_ALBEDO := "res://assets/hazmat/hazmat_alb.jpg"
+const SUIT_NRM := "res://assets/hazmat/hazmat_nrm.jpg"
+## Past this distance the suit is not drawn (the fog has it by then); the
+## number on the back goes sooner. Closer in, the mesh's own LODs (made on
+## import) thin it out.
+const DRAW_DISTANCE := 60.0
+const TAG_DISTANCE := 22.0
+
 static var _mats := {}
+static var _suit_mesh: Mesh
+static var _suit_binds := []          # [bone name] in the mesh's bind order
 
 
 func _ready() -> void:
@@ -33,16 +46,25 @@ func _ready() -> void:
 
 
 # --------------------------------------------------------------- materials ---
+## The suit's material ("hazmat_suit"), or one of the plain code-built
+## materials the first-person glove and sleeve use (radar.gd).
 static func _mat(key: String) -> Material:
 	if _mats.has(key):
 		return _mats[key]
 	var m: Material
+	if key == "hazmat_suit":
+		var sm := ShaderMaterial.new()
+		sm.shader = load("res://shaders/hazmat_suit.gdshader")
+		sm.set_shader_parameter("albedo_tex", load(SUIT_ALBEDO))
+		sm.set_shader_parameter("nrm_tex", load(SUIT_NRM))
+		_mats[key] = sm
+		return sm
 	# [albedo, roughness, specular, wrinkles] for the opaque parts.
 	var spec := {
 		"suit": [Color(0.86, 0.68, 0.1), 0.45, 0.55, 1.0],
 		"suit_dark": [Color(0.62, 0.47, 0.06), 0.55, 0.4, 0.0],
-		"rubber": [Color(0.05, 0.05, 0.055), 0.6, 0.45, 0.0],
-		"rubber_fold": [Color(0.05, 0.05, 0.055), 0.6, 0.45, 0.5],
+		"rubber": [Color(0.04, 0.04, 0.045), 0.5, 0.5, 0.0],
+		"rubber_fold": [Color(0.04, 0.04, 0.045), 0.5, 0.5, 0.5],
 		"sole": [Color(0.025, 0.025, 0.028), 0.85, 0.2, 0.0],
 		"tape": [Color(0.42, 0.43, 0.44), 0.7, 0.3, 0.25],
 		"mask": [Color(0.09, 0.09, 0.1), 0.5, 0.45, 0.0],
@@ -108,7 +130,7 @@ func set_tag(t: String) -> void:
 ## Materials to pre-compile during loading.
 static func warm_materials() -> Array[Material]:
 	var out: Array[Material] = []
-	for k in ["suit", "rubber", "visor", "lens"]:
+	for k in ["hazmat_suit", "suit", "rubber"]:
 		out.append(_mat(k))
 	return out
 
@@ -197,22 +219,6 @@ static func cyl(r0: float, r1: float, h: float, segs := 14) -> CylinderMesh:
 	return c
 
 
-func _part(parent: Node3D, mesh: Mesh, mat: String, pos := Vector3.ZERO, rot := Vector3.ZERO) -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
-	mi.mesh = mesh
-	mi.material_override = _mat(mat)
-	mi.position = pos
-	mi.rotation = rot
-	parent.add_child(mi)
-	return mi
-
-
-func _joint(parent: Node3D, pos: Vector3) -> Node3D:
-	var j := Node3D.new()
-	j.position = pos
-	parent.add_child(j)
-	return j
-
 
 # ------------------------------------------------------------ skinned body ---
 ## Like loft() but every ring carries bone weights: [[bone, w], [bone, w]].
@@ -268,24 +274,29 @@ static func skinned_loft(pts: Array, rx: Array, rz: Array, weights: Array, segs 
 	return st.commit()
 
 
-func _skin_part(mesh: ArrayMesh, mat: String) -> void:
-	var mi := MeshInstance3D.new()
-	mi.mesh = mesh
-	mi.material_override = _mat(mat)
-	skeleton.add_child(mi)
-	mi.skeleton = NodePath("..")
-
-
-func _attach(bone: int) -> Node3D:
-	var ba := BoneAttachment3D.new()
-	ba.bone_name = BONES[bone][0]
-	skeleton.add_child(ba)
-	var holder := Node3D.new()                 # children placed in bone-local space
-	ba.add_child(holder)
-	return holder
-
 
 # ------------------------------------------------------------------- build ---
+## The suit's mesh and its bones (by name, in bind order), loaded once.
+static func _load_suit() -> void:
+	if _suit_mesh:
+		return
+	var scene: PackedScene = load(SUIT_SCENE)
+	var root := scene.instantiate()
+	for n in root.find_children("*", "MeshInstance3D", true, false):
+		var mi := n as MeshInstance3D
+		if mi.mesh == null or mi.skin == null:
+			continue
+		_suit_mesh = mi.mesh
+		var skel := mi.get_node_or_null(mi.skeleton) as Skeleton3D
+		for i in mi.skin.get_bind_count():
+			var nm := mi.skin.get_bind_name(i)
+			if nm == &"" and skel:
+				nm = skel.get_bone_name(mi.skin.get_bind_bone(i))
+			_suit_binds.append(String(nm))
+		break
+	root.free()
+
+
 func _build() -> void:
 	skeleton = Skeleton3D.new()
 	add_child(skeleton)
@@ -299,162 +310,41 @@ func _build() -> void:
 		skeleton.set_bone_rest(i, Transform3D(Basis(), gpos))
 	skeleton.reset_bone_poses()
 
-	# Torso, crotch to neck, one surface.
-	var tb := [
-		[0.74, 0.12, 0.1, [[HIPS, 1.0]]], [0.8, 0.17, 0.12, [[HIPS, 1.0]]], [0.88, 0.195, 0.135, [[HIPS, 1.0]]],
-		[0.97, 0.19, 0.135, [[HIPS, 0.7], [SPINE, 0.3]]], [1.06, 0.192, 0.14, [[SPINE, 1.0]]],
-		[1.16, 0.208, 0.146, [[SPINE, 0.5], [CHEST, 0.5]]], [1.26, 0.222, 0.15, [[CHEST, 1.0]]],
-		[1.35, 0.222, 0.146, [[CHEST, 1.0]]], [1.42, 0.2, 0.13, [[CHEST, 1.0]]],
-		[1.47, 0.13, 0.1, [[CHEST, 0.5], [NECK, 0.5]]], [1.52, 0.08, 0.08, [[NECK, 1.0]]]]
-	var pts := []; var rx := []; var rz := []; var ws := []
-	for r in tb:
-		pts.append(Vector3(0, r[0], 0.004 * sin((r[0] - 0.74) * 4.0))); rx.append(r[1]); rz.append(r[2]); ws.append(r[3])
-	_skin_part(skinned_loft(pts, rx, rz, ws, 26, [0.6, 0.4, 0.2, 0.7, 0.5, 0.25, 0.1, 0.1, 0.3, 0.5, 0.2]), "suit")
+	# The suit: modelled in the rest pose, so each bind is just the bone's
+	# rest position (the rests have no rotation).
+	_load_suit()
+	var skin := Skin.new()
+	for nm in _suit_binds:
+		var bi := skeleton.find_bone(nm)
+		var gpos: Vector3 = BONES[bi][2] if bi >= 0 else Vector3.ZERO
+		skin.add_named_bind(nm, Transform3D(Basis(), -gpos))
+	_body = MeshInstance3D.new()
+	_body.name = "Suit"
+	_body.mesh = _suit_mesh
+	_body.skin = skin
+	_body.material_override = _mat("hazmat_suit")
+	_body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_body.visibility_range_end = DRAW_DISTANCE
+	skeleton.add_child(_body)
+	_body.skeleton = NodePath("..")
 
-	for side in [-1.0, 1.0]:
-		var L: bool = side < 0.0
-		var ua: int = UARM_L if L else UARM_R
-		var fa: int = FARM_L if L else FARM_R
-		var hd: int = HAND_L if L else HAND_R
-		var th: int = THIGH_L if L else THIGH_R
-		var sh: int = SHIN_L if L else SHIN_R
-		var ft: int = FOOT_L if L else FOOT_R
-		# Arm: from inside the shoulder to the wrist, sleeve slightly baggy.
-		var ab := [
-			[0.15, 1.42, 0.07, [[CHEST, 1.0]]], [0.2, 1.38, 0.077, [[CHEST, 0.5], [ua, 0.5]]],
-			[0.21, 1.3, 0.074, [[ua, 1.0]]], [0.215, 1.21, 0.069, [[ua, 1.0]]],
-			[0.22, 1.145, 0.065, [[ua, 0.7], [fa, 0.3]]], [0.222, 1.1, 0.063, [[ua, 0.3], [fa, 0.7]]],
-			[0.225, 1.0, 0.059, [[fa, 1.0]]], [0.228, 0.93, 0.054, [[fa, 1.0]]], [0.23, 0.88, 0.047, [[fa, 0.8], [hd, 0.2]]]]
-		pts = []; rx = []; rz = []; ws = []
-		for r in ab:
-			pts.append(Vector3(side * r[0], r[1], 0.0)); rx.append(r[2]); rz.append(r[2] * 0.97); ws.append(r[3])
-		_skin_part(skinned_loft(pts, rx, rz, ws, 18, [0.5, 0.7, 0.35, 0.3, 0.9, 1.0, 0.4, 0.6, 0.85]), "suit")
-		# Leg: from inside the pelvis to the ankle.
-		var lb := [
-			[0.07, 0.93, 0.09, [[HIPS, 1.0]]], [0.1, 0.84, 0.1, [[HIPS, 0.4], [th, 0.6]]], [0.1, 0.74, 0.098, [[th, 1.0]]],
-			[0.1, 0.62, 0.09, [[th, 1.0]]], [0.1, 0.52, 0.083, [[th, 0.75], [sh, 0.25]]], [0.1, 0.45, 0.081, [[th, 0.25], [sh, 0.75]]],
-			[0.1, 0.34, 0.075, [[sh, 1.0]]], [0.1, 0.25, 0.066, [[sh, 1.0]]], [0.1, 0.15, 0.06, [[sh, 1.0]]]]
-		pts = []; rx = []; rz = []; ws = []
-		for r in lb:
-			pts.append(Vector3(side * r[0], r[1], 0.003)); rx.append(r[2]); rz.append(r[2]); ws.append(r[3])
-		_skin_part(skinned_loft(pts, rx, rz, ws, 18, [0.6, 0.8, 0.3, 0.3, 0.9, 1.0, 0.35, 0.7, 1.0]), "suit")
-		_build_glove(_attach(hd), side)
-		_build_boot(_attach(ft), _attach(sh), side)
-
-	_build_chest_details(_attach(CHEST))
-	var head := _attach(NECK)
-	head.position = Vector3(0, -0.01, 0)
-	_build_hood(head)
-	pose_idle(0.0)
-
-
-func _build_chest_details(c: Node3D) -> void:
-	# Bone-local: the chest bone sits at y 1.25.
-	_part(c, BoxMesh.new(), "suit_dark", Vector3(-0.006, -0.06, 0.15), Vector3(0.05, 0, 0)).scale = Vector3(0.04, 0.38, 0.006)
-	_part(c, BoxMesh.new(), "zip", Vector3(0.014, -0.06, 0.153), Vector3(0.05, 0, 0)).scale = Vector3(0.011, 0.36, 0.006)
-	var torch := _joint(c, Vector3(0.11, 0.05, 0.152))
-	_part(torch, cyl(0.022, 0.026, 0.07), "rubber", Vector3.ZERO, Vector3(PI * 0.5, 0, 0))
-	_part(torch, cyl(0.02, 0.02, 0.004), "lens", Vector3(0, 0, 0.037), Vector3(PI * 0.5, 0, 0))
-	_part(torch, BoxMesh.new(), "rubber", Vector3(0, 0, -0.02)).scale = Vector3(0.05, 0.012, 0.012)
+	# The number on the back, on the chest bone (bone-local: y 1.25).
+	var ba := BoneAttachment3D.new()
+	ba.bone_name = BONES[CHEST][0]
+	skeleton.add_child(ba)
 	var lab := Label3D.new()
 	_label = lab
 	lab.text = tag
 	lab.font_size = 96
-	lab.pixel_size = 0.0014
-	lab.modulate = Color(0.08, 0.08, 0.08)
+	lab.pixel_size = 0.0013
+	lab.modulate = Color(0.07, 0.07, 0.07)
 	lab.outline_size = 0
-	lab.position = Vector3(0, 0.03, -0.152)
+	lab.position = Vector3(0, 0.035, -0.147)
 	lab.rotation = Vector3(0, PI, 0)
 	lab.double_sided = false
-	c.add_child(lab)
-
-
-## Thick rubber gauntlet glove; bone-local (wrist at the origin, fingers down).
-## Palms face the thigh, so the palm is thin in X and wide in Z.
-func _build_glove(h: Node3D, side: float) -> void:
-	# Gauntlet cuff flaring over the sleeve, with a tape band.
-	_part(h, loft([Vector3(0, 0.09, 0), Vector3(0, 0.05, 0), Vector3(0, 0.01, 0)], [0.066, 0.06, 0.05], [0.066, 0.06, 0.05], 16), "rubber")
-	_part(h, cyl(0.064, 0.068, 0.03), "tape", Vector3(0, 0.075, 0))
-	# Palm.
-	_part(h, loft([Vector3(0, 0.015, 0), Vector3(0, -0.02, 0.003), Vector3(0, -0.06, 0.005), Vector3(0, -0.085, 0.004)],
-			[0.03, 0.026, 0.024, 0.02], [0.046, 0.05, 0.05, 0.044], 14), "rubber")
-	# Four fingers, slightly curled toward the thigh, index in front.
-	var inward := -side
-	for f in 4:
-		var z := 0.034 - f * 0.022
-		var ln: float = [0.07, 0.078, 0.074, 0.06][f]
-		var base := Vector3(0, -0.08, z)
-		var path := [base, base + Vector3(inward * 0.006, -ln * 0.5, 0), base + Vector3(inward * 0.02, -ln * 0.9, 0)]
-		_part(h, loft(path, [0.0115, 0.0105, 0.009], [0.0115, 0.0105, 0.009], 8), "rubber")
-	# Thumb, from the front of the palm, angled forward and down.
-	var tb := Vector3(inward * 0.01, -0.025, 0.036)
-	_part(h, loft([tb, tb + Vector3(inward * 0.012, -0.03, 0.008), tb + Vector3(inward * 0.02, -0.058, 0.004)],
-			[0.0135, 0.012, 0.0105], [0.0135, 0.012, 0.0105], 8), "rubber")
-
-
-## Rubber boot; bone-local (ankle at the origin, 0.09 above the ground).
-func _build_boot(f: Node3D, shin: Node3D, side: float) -> void:
-	# Shaft over the trouser leg, taped at the top. It follows the shin (so
-	# the leg stays inside it when the knee bends), placed at the ankle.
-	var s := _joint(shin, BONES[FOOT_L][2] - BONES[SHIN_L][2])
-	_part(s, loft([Vector3(0, 0.19, 0.0), Vector3(0, 0.1, 0.002), Vector3(0, 0.03, 0.008), Vector3(0, -0.025, 0.02)],
-			[0.088, 0.08, 0.071, 0.06], [0.09, 0.082, 0.078, 0.07], 18), "rubber")
-	_part(s, cyl(0.091, 0.093, 0.035), "tape", Vector3(0, 0.18, 0))
-	# Flexible ankle on the foot that fills the bend between shaft and foot.
-	_part(f, ellipsoid(Vector3(0.068, 0.055, 0.074), 16, 10), "rubber", Vector3(0, -0.012, 0.004))
-	# Foot: heel to a rounded toe cap (along +Z; rx = width, rz = height).
-	var fp := [Vector3(0, -0.035, -0.075), Vector3(0, -0.035, -0.04), Vector3(0, -0.04, 0.03),
-		Vector3(0, -0.048, 0.1), Vector3(0, -0.05, 0.15), Vector3(0, -0.052, 0.178)]
-	_part(f, loft(fp, [0.05, 0.062, 0.064, 0.06, 0.05, 0.022], [0.045, 0.05, 0.05, 0.04, 0.032, 0.015], 18), "rubber")
-	# Thick sole, a touch wider, with a separate heel block.
-	var sp := [Vector3(0, -0.078, -0.08), Vector3(0, -0.079, 0.0), Vector3(0, -0.079, 0.1), Vector3(0, -0.078, 0.17), Vector3(0, -0.076, 0.19)]
-	_part(f, loft(sp, [0.052, 0.066, 0.068, 0.052, 0.02], [0.012, 0.012, 0.012, 0.012, 0.008], 16), "sole")
-	_part(f, BoxMesh.new(), "sole", Vector3(0, -0.07, -0.055)).scale = Vector3(0.1, 0.03, 0.06)
-
-
-func _build_hood(parent: Node3D) -> void:
-	# The hood: from the shoulders up over the head, slack at the neck, roomy
-	# around the respirator. At visor height it only goes round the back: the
-	# front is the window.
-	const WIN := 0.95                      # half-width of the window (radians)
-	const FRONT := PI * 0.5                # +Z in loft()'s angle
-	var lower_p := [Vector3(0, -0.05, -0.01), Vector3(0, 0.02, 0.0), Vector3(0, 0.075, 0.01)]
-	_part(parent, loft(lower_p, [0.17, 0.14, 0.135], [0.13, 0.13, 0.145], 24, [[1, 0.04, 7]], false, Vector2(0.0, TAU), 0.5), "suit")
-	var band_p := []
-	var band_x := []
-	var band_z := []
-	for i in 5:
-		var u := i / 4.0
-		band_p.append(Vector3(0, 0.075 + u * 0.165, 0.012))
-		band_x.append(0.137 + 0.006 * sin(u * PI))
-		band_z.append(0.147 + 0.006 * sin(u * PI))
-	_part(parent, loft(band_p, band_x, band_z, 20, [], false, Vector2(FRONT + WIN, FRONT - WIN + TAU)), "suit")
-	var upper_p := [Vector3(0, 0.24, 0.012), Vector3(0, 0.29, 0.005), Vector3(0, 0.33, -0.005), Vector3(0, 0.352, -0.01)]
-	_part(parent, loft(upper_p, [0.137, 0.12, 0.085, 0.02], [0.147, 0.13, 0.095, 0.02], 24), "suit")
-	# Clear visor over the window, with rubber rims round it.
-	var vx := []
-	var vz := []
-	for i in band_p.size():
-		vx.append(float(band_x[i]) + 0.006)
-		vz.append(float(band_z[i]) + 0.006)
-	_part(parent, loft(band_p, vx, vz, 18, [], false, Vector2(FRONT - WIN - 0.05, FRONT + WIN + 0.05)), "visor")
-	for y in [0.075, 0.24]:
-		_part(parent, loft([Vector3(0, y - 0.008, 0.012), Vector3(0, y + 0.008, 0.012)], [0.145, 0.145], [0.155, 0.155], 18,
-				[], false, Vector2(FRONT - WIN - 0.08, FRONT + WIN + 0.08)), "rubber")
-	for sgn in [-1.0, 1.0]:
-		var a: float = FRONT + sgn * (WIN + 0.03)
-		var rim := _part(parent, cyl(0.009, 0.009, 0.17, 6), "rubber",
-				Vector3(cos(a) * 0.143, 0.158, sin(a) * 0.153 + 0.012))
-	# Inside: the wearer's head in a black balaclava and a full-face respirator.
-	_part(parent, ellipsoid(Vector3(0.095, 0.12, 0.105)), "mask", Vector3(0, 0.16, 0.0))
-	_part(parent, ellipsoid(Vector3(0.088, 0.1, 0.075)), "mask", Vector3(0, 0.15, 0.055))
-	_part(parent, ellipsoid(Vector3(0.07, 0.03, 0.02)), "visor", Vector3(0, 0.188, 0.118))     # the mask's own eyepiece
-	_part(parent, cyl(0.028, 0.034, 0.05), "mask", Vector3(0, 0.105, 0.125), Vector3(PI * 0.5, 0, 0))   # valve snout
-	for sgn in [-1.0, 1.0]:
-		var piv := _joint(parent, Vector3(sgn * 0.062, 0.1, 0.105))
-		piv.rotation = Vector3(0.15, sgn * 0.85, 0)
-		_part(piv, cyl(0.034, 0.034, 0.04, 16), "filter", Vector3(0, 0, 0.02), Vector3(PI * 0.5, 0, 0))
-		_part(piv, cyl(0.026, 0.026, 0.004, 12), "mask", Vector3(0, 0, 0.041), Vector3(PI * 0.5, 0, 0))
+	lab.visibility_range_end = TAG_DISTANCE
+	ba.add_child(lab)
+	pose_idle(0.0)
 
 
 # ------------------------------------------------------------------- poses ---
