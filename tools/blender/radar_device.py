@@ -10,11 +10,12 @@ door with a sliding latch on the back, Phillips screws, worn paint and
 scuffs, stencilled markings (drawn here with a segment font, no font files).
 
 The hand: the hazmat suit's gauntlet glove (tools/blender/hazmat_suit.py:
-the same palm rings, finger and thumb sizes, voxel-remeshed high with
-knuckle creases, gauntlet bunching and a rolled lip, decimated low) posed
-round the device: each finger joint bends as far as it can without
+the same palm rings and finger sizes, a slimmer tapered thumb, voxel-remeshed
+high with knuckle creases, gauntlet bunching and a rolled lip, decimated low)
+posed round the device: each finger joint bends as far as it can without
 entering the case (so the fingers wrap the edges and touch without
-clipping), the thumb comes round the left edge onto the left key. Then the
+clipping); the thumb comes over the left edge and rests, nearly straight,
+on the front by the lower left of the bezel, pointing up and in. Then the
 suit's sleeve gathered over the gauntlet under a band of duct tape, with
 compression folds, running back along the forearm out of view.
 
@@ -1017,8 +1018,10 @@ def wrap_chain(cl, p0, d0, kax, lens, r, lims, gap=0.00035, rtip=0.9):
 PAL = [(0.180, 0.0, 0.044, 0.047), (0.152, 0.0, 0.0425, 0.045), (0.122, 0.0, 0.039, 0.0415), (0.096, 0.0, 0.0335, 0.0385),
        (0.070, 0.002, 0.026, 0.0405), (0.036, 0.003, 0.0215, 0.0465), (0.004, 0.002, 0.0195, 0.0475), (-0.014, 0.001, 0.016, 0.0445)]
 FING = [(0.031, 0.0112, 0.074), (0.0105, 0.0117, 0.082), (-0.0105, 0.0112, 0.077), (-0.030, 0.0100, 0.062)]
-THUMB_R = 0.0128
+THUMB_R = 0.0112                 # a little slimmer than the suit's own (0.0128): it is right by the eye
 THUMB_L = (0.032, 0.0235, 0.0194)
+THUMB_MC = 0.036                 # the metacarpal, from its root in the thenar (gloved)
+THUMB_TAPER = 0.25               # tip radius = THUMB_R * (1 - taper)
 
 
 class Grip:
@@ -1044,18 +1047,98 @@ FLIMS = [(math.radians(-10), math.radians(80)), (math.radians(-30), math.radians
 SPREAD = [math.radians(a) for a in (-4, 4, 12, 22)]
 
 
-def solve_thumb(cl, g, tp):
-    """The thumb from its base in the palm (the metacarpal, then the
-    hazmat glove's three thumb segments). tp = (forward, out, palmward)
-    mix of its first direction, and the base's palmward offset."""
-    fw, out, pw, base_n = tp
-    tb = g.at(0.090, 0.026, base_n, half=0.021)
-    d0 = nz(g.f * fw + g.l * out + g.n * pw)
-    k = nz(np.cross(d0, g.n))
-    tl = [(math.radians(-10), math.radians(40)), (math.radians(-10), math.radians(70)),
-          (math.radians(0), math.radians(80)), (math.radians(-10), math.radians(60))]
-    pts, info = wrap_chain(cl, tb, d0, k, [0.030] + list(THUMB_L), THUMB_R, tl, rtip=0.92)
+def thumb_r(t):
+    """The thumb's radius at t (0 base .. 1 tip)."""
+    return THUMB_R * (1.0 - THUMB_TAPER * t)
+
+
+def thumb_base(g, base_n):
+    """The thumb's root in the palm (the metacarpal's base)."""
+    return g.at(0.090, 0.026, base_n, half=0.021)
+
+
+def thumb_front(tx, ty, alpha, lift=math.radians(12)):
+    """The thumb's last three joints, from the tip back: the pad resting on
+    the front face at (tx, ty), the thumb pointing up and in at alpha from
+    the case's vertical, the distal joint nearly flat, the middle one
+    lifting off the face towards the case's edge."""
+    u = np.array([math.sin(alpha), math.cos(alpha), 0.0])
+    z = np.array([0.0, 0.0, 1.0])
+    p4 = np.array([tx, ty, ZF + thumb_r(1.0) + 0.0004])
+    d3 = math.radians(4)
+    p3 = p4 - THUMB_L[2] * (u * math.cos(d3) - z * math.sin(d3))
+    p2 = p3 - THUMB_L[1] * (u * math.cos(lift) - z * math.sin(lift))
+    return p2, p3, p4
+
+
+def thumb_off_screen(pts):
+    """How far (m, negative = over it) the thumb keeps off the bezel and
+    screen where it lies over the front."""
+    worst = 1.0
+    tot = sum(np.linalg.norm(b - a) for a, b in zip(pts, pts[1:]))
+    acc = 0.0
+    for a, b in zip(pts, pts[1:]):
+        L = np.linalg.norm(b - a)
+        for t in np.linspace(0.0, 1.0, 6):
+            p = a + (b - a) * t
+            if p[2] < ZF - 0.003:
+                continue
+            r = thumb_r((acc + L * t) / tot)
+            worst = min(worst, math.hypot(p[0] - SC[0], p[1] - SC[1]) - r - (BZ_RO - 0.0005))
+        acc += L
+    return worst
+
+
+def bend(a, b, c):
+    return math.degrees(math.acos(np.clip(nz(b - a) @ nz(c - b), -1.0, 1.0)))
+
+
+def solve_thumb(cl, g, tp, coarse=False):
+    """The thumb resting on the front (a relaxed one-handed grip): tp = (tip
+    x, tip y, alpha, root's palmward offset, middle joint's lift). Its last three joints are laid
+    on the face by thumb_front(); the knuckle between them and the root in
+    the palm is the point on the circle the two bones allow that keeps
+    clearest of the case and bends least. Returns (joints, radius, [(bend
+    degrees, clearance), ...]) or None when the root can't reach."""
+    tx, ty, alpha, base_n, lift = tp
+    b0 = thumb_base(g, base_n)
+    p2, p3, p4 = thumb_front(tx, ty, alpha, lift)
+    L0, L1 = THUMB_MC, THUMB_L[0]
+    dv = p2 - b0
+    d = np.linalg.norm(dv)
+    if d > L0 + L1 - 0.001 or d < abs(L0 - L1) + 0.004:
+        return None
+    ax = dv / d
+    a = (L0 * L0 - L1 * L1 + d * d) / (2 * d)
+    h = math.sqrt(max(L0 * L0 - a * a, 0.0))
+    c = b0 + ax * a
+    e1 = nz(np.cross(ax, [0.0, 0.0, 1.0]) if abs(ax[2]) < 0.95 else np.cross(ax, [1.0, 0.0, 0.0]))
+    e2 = np.cross(ax, e1)
+    tot = L0 + L1 + THUMB_L[1] + THUMB_L[2]
+    rs = [thumb_r(0.0), thumb_r(L0 / tot), thumb_r((L0 + L1) / tot), thumb_r((tot - THUMB_L[2]) / tot), thumb_r(1.0)]
+    best = None
+    for k in range(12 if coarse else 24):
+        w = 2 * math.pi * k / (12 if coarse else 24)
+        p1 = c + h * (e1 * math.cos(w) + e2 * math.sin(w))
+        bends = (bend(b0, p1, p2), bend(p1, p2, p3), bend(p2, p3, p4))
+        if bends[0] > 60 or bends[1] > 40:
+            continue
+        clr = min(cl.seg(b0, p1, rs[0], rs[1], 5), cl.seg(p1, p2, rs[1], rs[2], 5))
+        sc = min(clr, 0.002) * 4000 - (bends[0] / 60) ** 2 - (bends[1] / 40) ** 2
+        if best is None or sc > best[0]:
+            best = (sc, p1, bends, clr)
+    if best is None:
+        return None
+    _, p1, bends, clr = best
+    pts = [b0, p1, p2, p3, p4]
+    cs = [cl.seg(b0, p1, rs[0], rs[1]), cl.seg(p1, p2, rs[1], rs[2]), cl.seg(p2, p3, rs[2], rs[3], 9), cl.seg(p3, p4, rs[3], rs[4], 9)]
+    info = [(bends[0], cs[0]), (bends[1], cs[1]), (bends[2], cs[2]), (0.0, cs[3])]
     return (pts, THUMB_R, info)
+
+
+def thumb_ok(th):
+    """Clear of the case and off the screen."""
+    return th is not None and min(c for _, c in th[2]) >= 0.0002 and thumb_off_screen(th[0][1:]) >= 0.0
 
 
 def solve_fingers(cl, g, extra=0.0):
@@ -1071,14 +1154,6 @@ def solve_fingers(cl, g, extra=0.0):
         fingers.append((pts, r, info))
         score += sum(min(0.0, c) for _, c in info) * 50
     return fingers, score
-
-
-THUMB_TARGET = np.array([BTN_X[0], KP_C[1], ZF + KP_T + BTN_T + THUMB_R * 0.9])
-
-
-def thumb_err(th):
-    tip = th[0][-1]
-    return np.linalg.norm(tip - THUMB_TARGET) - min(0.0, min(c for _, c in th[2])) * 30
 
 
 def glove_mesh(g, fingers, thumb, fa, hi):
@@ -1113,7 +1188,7 @@ def glove_mesh(g, fingers, thumb, fa, hi):
     end = g.at(-0.020, 0.0, 0.001, half=0.016)
     hs.loft(m, rings, "glove", "glove_l", lambda p: {}, cap1=end, cap0=np.mean(rings[0], 0) if hi else None, seam_col=0)
     nf = 24 if hi else 6
-    for pts, r, _ in fingers + [thumb]:
+    for fi, (pts, r, _) in enumerate(fingers + [thumb]):
         pts = list(pts)
         if hi:
             fine = []
@@ -1122,21 +1197,23 @@ def glove_mesh(g, fingers, thumb, fa, hi):
                     fine.append(a + (b - a) * t)
             fine.append(pts[-1])
             pts = fine
-        finger_tube(m, pts, r, nf, hi)
+        finger_tube(m, pts, r, nf, hi, THUMB_TAPER if fi == len(fingers) else 0.1)
     return m
 
 
-def finger_tube(m, pts, r, n, hi):
-    """A finger: rings along the joints, tapering a little, closed by a
-    round (hemispherical) tip instead of hazmat_suit.tube_along's cone."""
+def finger_tube(m, pts, r, n, hi, taper=0.1):
+    """A finger: rings along the joints, tapering (by `taper` along its
+    length), closed by a round (hemispherical) tip instead of
+    hazmat_suit.tube_along's cone."""
     rings = []
     k = len(pts)
+    acc = np.concatenate([[0.0], np.cumsum([np.linalg.norm(b - a) for a, b in zip(pts, pts[1:])])])
     for i, p in enumerate(pts):
         d = pts[min(i + 1, k - 1)] - pts[max(i - 1, 0)]
-        rr = r * (1.0 - 0.1 * i / (k - 1))
+        rr = r * (1.0 - taper * acc[i] / acc[-1])
         rings.append(hs.circle(p, d, rr, n))
     d = nz(pts[-1] - pts[-2])
-    rt = r * 0.9
+    rt = r * (1.0 - taper)
     steps = 6 if hi else 3
     for j in range(1, steps):
         t = (math.pi / 2) * j / steps
@@ -1904,7 +1981,10 @@ def compose_hand(bk, labels, m_per_uv, size=ATLAS):
     # warm light the suit's value read grey), a little rougher
     put(idm == ID["glove"], rub * 0.55, np.clip(0.64 + (rb_r - rb_r.mean()) * 0.6, 0.45, 0.9), rb_n, 0.8)
     fb_l = lum(fb_c)
-    tape = np.dstack([np.full((size, size), v) for v in hs.lin(np.array([0.58, 0.59, 0.60]))]) * (0.85 + 0.3 * (fb_l - fb_l.mean()) * 3 + 0.15)[:, :, None]
+    # worn duct tape: a duller grey than the suit's own (0.58), as this band is
+    # right under the eye beside black rubber, where clean silver read as a
+    # pale patch; the weave a little stronger
+    tape = np.dstack([np.full((size, size), v) for v in hs.lin(np.array([0.42, 0.42, 0.41]))]) * (0.80 + 0.4 * (fb_l - fb_l.mean()) * 3 + 0.20)[:, :, None]
     put(idm == ID["tape"], tape, np.clip(0.42 + (fb_r - fb_r.mean()) * 0.4, 0.3, 0.7), fb_n, 0.35)
     gm = idm == ID["glove"]
     alb *= (0.26 + 0.74 * ao)[:, :, None]
@@ -2036,24 +2116,56 @@ def build_all():
     return lowm, scr, dev_low, dl, cl, fa
 
 
+GRIP0 = (0.005, 0.026, math.radians(46))      # the first (approved) grip's place, kept near if possible
+
+
 def place_hand(cl):
-    """Searches the hand's place and the thumb's direction so the thumb
-    lands on the left key, then keeps the one whose fingers fit best."""
+    """Searches the hand's place and the thumb's lie: the thumb's pad
+    resting on the front by the lower left of the bezel, pointing up and in
+    (30-45 degrees), its knuckles bent gently, clear of the case and off the
+    screen; then keeps the one whose fingers fit best round the right side,
+    staying near the first grip."""
+    fronts = []
+    for tx in (-0.036, -0.032, -0.028):
+        for ty in (-0.034, -0.028, -0.022, -0.016):
+            for al in np.radians([30, 37, 44]):
+                for lift in np.radians([5, 10]):
+                    p2, p3, p4 = thumb_front(tx, ty, al, lift)
+                    if thumb_off_screen([p2, p3, p4]) >= 0.0:
+                        fronts.append((tx, ty, al, lift, p2))
     cands = []
-    for ox in np.arange(-0.010, 0.0361, 0.004):
-        for oy in np.arange(-0.030, 0.0381, 0.004):
-            for ang in np.radians([25, 32, 39, 46, 53, 60]):
+    for ox in np.arange(-0.010, 0.0401, 0.004):
+        for oy in np.arange(-0.070, 0.0301, 0.004):
+            for ang in np.radians([25, 30, 35, 40, 46, 52, 58]):
                 g = Grip(ox, oy, ang)
-                for tp in ((0.5, 0.8, 0.2, 0.006), (0.3, 0.9, 0.3, 0.010), (0.6, 0.7, 0.35, 0.010), (0.2, 0.9, 0.45, 0.014),
-                           (0.0, 1.0, 0.3, 0.010), (-0.2, 1.0, 0.3, 0.010)):
-                    th = solve_thumb(cl, g, tp)
-                    cands.append((thumb_err(th), ox, oy, ang, tp))
+                for base_n in (0.012, 0.018, 0.024):
+                    b0 = thumb_base(g, base_n)
+                    for tx, ty, al, lift, p2 in fronts:
+                        d = np.linalg.norm(p2 - b0)
+                        if d > THUMB_MC + THUMB_L[0] - 0.001 or d < 0.03:
+                            continue
+                        # no S: from the root the thumb heads the way it points
+                        u = np.array([math.sin(al), math.cos(al)])
+                        if nz(p2[:2] - b0[:2]) @ u < 0.3:
+                            continue
+                        moved = math.hypot(ox - GRIP0[0], oy - GRIP0[1]) / 0.01 + abs(ang - GRIP0[2]) / math.radians(10)
+                        cands.append((moved + abs(math.degrees(al) - 37) / 10, ox, oy, ang, (tx, ty, al, base_n, lift)))
     cands.sort(key=lambda c: c[0])
+    log("thumb candidates", len(cands))
+    good = []
+    for c in cands:
+        g = Grip(c[1], c[2], c[3])
+        th = solve_thumb(cl, g, c[4], coarse=True)
+        if not thumb_ok(th):
+            continue
+        good.append((c[0] + sum(b for b, _ in th[2][:3]) / 60, c))
+        if len(good) >= 120:
+            break
+    good.sort(key=lambda x: x[0])
     best = None
-    for c0 in [c for c in cands if c[0] < 0.008][:150] or cands[:10]:
+    for tscore, c0 in good:
         for extra in np.radians([0, 10, 20, 30]):
-            c = c0[:5] + (extra,)
-            g = Grip(c[1], c[2], c[3])
+            g = Grip(c0[1], c0[2], c0[3])
             fingers, fs = solve_fingers(cl, g, extra)
             pen = 0.0
             for pts, r, _ in fingers:
@@ -2064,11 +2176,12 @@ def place_hand(cl):
             top = max(p[1] + r * 0.5 for pts, r, _ in fingers for p in pts[1:])
             if top > HY:
                 continue                                            # a finger over the top edge
-            s = c[0] * 100 - fs + pen
-            if best is None or s < best[0]:
-                best = (s, c)
-    log("hand placement: thumb error %.1f mm" % (best[1][0] * 1000), best)
-    return best[1]
+            sc = tscore - fs + pen
+            if best is None or sc < best[0]:
+                best = (sc, c0[1:] + (extra,))
+    th = solve_thumb(cl, Grip(*best[1][:3]), best[1][3])
+    log("hand placement", best, "thumb bends", [round(b, 1) for b, _ in th[2]])
+    return (best[0],) + best[1]
 
 
 def solve_hand(cl, ox, oy, ang, tp, extra=0.0):
@@ -2146,7 +2259,7 @@ def run_all():
     sh = sleeve_high(g, fa)
     set_idc_fn(sh, lambda p: (ID["suit"], 0.0, 0.25))
     th = to_object(tape_mesh(g, fa, True), "tape_hi")
-    set_idc_fn(th, lambda p: (ID["tape"], 0.0, 0.5))
+    set_idc_fn(th, lambda p: (ID["tape"], 0.0, 0.8))
     fi = lambda part: [i for i, p in enumerate(hand.fp) if p == part]
     groups = {"glove": {"faces": fi("glove"), "highs": [gh], "ext": 0.004, "ray": 0.012},
               "sleeve": {"faces": fi("sleeve"), "highs": [sh], "ext": 0.009, "ray": 0.022},
