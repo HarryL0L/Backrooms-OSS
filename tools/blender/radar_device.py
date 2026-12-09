@@ -18,10 +18,14 @@ round the left edge, its two phalanges coming over the edge from the
 knuckle and resting, slim and tapered, on the front by the lower left of
 the bezel, pointing up and in. The high is one smooth form: the parts'
 voxel union drawn out onto their smooth blend (palm and mound broadly, the
-thumb out of the mound, small webs at the fingers), soft creases (deep
-inside the bends, loose broken wrinkles over the knuckles), gauntlet
-bunching and a rolled lip, pressed flat where it meets the case; the low
-is decimated from it, without what the sleeve hides. Then the
+thumb out of the mound, small webs at the fingers); the thumb and fingers
+jointed (straight bones, rounded joints, a little narrower before each,
+knuckle bumps on the back, short folds across the inside, fuller pads);
+gauntlet bunching and a rolled lip. Contact is real and never deeper than
+none: the pads are drawn flat onto the case and everything kept at least
+CONTACT_GAP off it, measured against the device as a solid (Clear), on the
+high and again on the low after its decimation (which is cut short of
+what the sleeve hides). Then the
 suit's sleeve gathered over the gauntlet under a band of duct tape, with
 compression folds, running back along the forearm out of view.
 
@@ -962,11 +966,54 @@ def forearm_dir():
 
 
 class Clear:
-    """Signed distance to the low device (BVH nearest + normal side)."""
+    """Signed distance to the device as a solid. The low parts are open
+    shells where they sit on each other, so each is closed (its rims
+    filled) and their union voxel remeshed into one closed solid: the sign
+    (inside or out) and the hand's solve. exact() is conservative: inside
+    the solid is inside; outside, the distance is the lesser of the
+    solid's and the raw low parts' own (exact at their corners, bumpers,
+    screws, knob and antenna)."""
 
-    def __init__(self, ob):
-        dg = bpy.context.evaluated_depsgraph_get()
-        self.t = BVHTree.FromObject(ob, dg)
+    def __init__(self, lowm):
+        raw = bmesh.new()
+        filled = bpy.data.meshes.new("device_filled")
+        fb = bmesh.new()
+        for k, m in lowm.items():
+            me = bpy.data.meshes.new("p")
+            me.from_pydata([tuple(B(p)) for p in m.v], [], m.f)
+            raw.from_mesh(me)
+            bm = bmesh.new()
+            bm.from_mesh(me)
+            bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-6)
+            bmesh.ops.holes_fill(bm, edges=[e for e in bm.edges if e.is_boundary], sides=0)
+            bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+            bm.to_mesh(me)
+            bm.free()
+            fb.from_mesh(me)
+            bpy.data.meshes.remove(me)
+        bmesh.ops.triangulate(raw, faces=raw.faces)
+        self.raw = BVHTree.FromBMesh(raw)
+        rv = np.array([v.co[:] for v in raw.verts])
+        re = np.array([[e.verts[0].index, e.verts[1].index] for e in raw.edges])
+        self.raw_pts = np.concatenate([rv, (rv[re[:, 0]] + rv[re[:, 1]]) / 2])
+        raw.free()
+        fb.to_mesh(filled)
+        fb.free()
+        so = bpy.data.objects.new("device_solid", filled)
+        bpy.context.scene.collection.objects.link(so)
+        hs.remesh(so, 0.0004)
+        so.hide_render = True
+        self.solid = so
+        bpy.context.view_layer.update()
+        self.t = BVHTree.FromObject(so, bpy.context.evaluated_depsgraph_get())
+        # only the raw points on the outside (not the faces hidden inside
+        # the solid, as under the bumpers or the battery door)
+        keep = []
+        for pb in self.raw_pts:
+            v = Vector(pb)
+            loc, n, _, d = self.t.find_nearest(v, 0.01)
+            keep.append(loc is None or (v - loc).dot(n) >= 0 or d < 0.0004)
+        self.raw_pts = self.raw_pts[np.array(keep)]
 
     def sd(self, p):
         loc, n, i, d = self.t.find_nearest(B(p), 0.2)
@@ -981,6 +1028,38 @@ class Clear:
             p = a + (b - a) * t
             best = min(best, self.sd(p) - (r0 + (r1 - r0) * t))
         return best
+
+    def exact(self, v, reach=0.03):
+        """(signed distance, nearest point, outward direction) for a point
+        in Blender's coordinates (a Vector)."""
+        loc, n, _, d = self.t.find_nearest(v, reach)
+        if loc is None:
+            return (reach, None, None)
+        if (v - loc).dot(n) < 0:
+            return (-d, loc, n)
+        loc2, n2, _, d2 = self.raw.find_nearest(v, reach)
+        if loc2 is not None and d2 < d:
+            dv = v - loc2
+            return (d2, loc2, dv.normalized() if dv.length > 1e-9 else n)
+        return (d, loc, n)
+
+    def case_points(self):
+        """Points on the case's surface (Blender coordinates): the solid's
+        vertices, the raw parts' vertices and edge midpoints."""
+        return np.concatenate([hs.co_of(self.solid.data), self.raw_pts])
+
+    def exact_many(self, P):
+        """Signed distances for points (N, 3) in Blender's coordinates:
+        exact where the solid says they are near, else the solid's."""
+        out = np.empty(len(P))
+        for i, pb in enumerate(P):
+            v = Vector(pb)
+            loc, n, _, d = self.t.find_nearest(v, 0.2)
+            sdv = 0.2 if loc is None else (d if (v - loc).dot(n) >= 0 else -d)
+            if sdv < 0.004:
+                sdv = self.exact(v)[0]
+            out[i] = sdv
+        return out
 
 
 def rot(v, k, a):
@@ -1145,11 +1224,11 @@ def solve_thumb(cl, g, tp, coarse=False):
         w = 2 * math.pi * k / K
         p1 = c + h * (e1 * math.cos(w) + e2 * math.sin(w))
         bends = (bend(b0, p1, p2), bend(p1, p2, p3))
-        if bends[0] > 58 or bends[1] > 34:
+        if bends[0] > 58 or bends[1] > 28:
             continue
         c_px = cl.seg(p1, p2, rs[0], rs[1], 5)
         c_mc = cl.seg(b0, p1, THENAR[0] * 0.7, THENAR[2], 5)
-        sc = min(c_px, 0.002) * 4000 + min(c_mc + 0.004, 0.0) * 3000 - (bends[0] / 58) ** 2 - (bends[1] / 34) ** 2
+        sc = min(c_px, 0.002) * 4000 + min(c_mc + 0.0025, 0.0) * 3000 - (bends[0] / 58) ** 2 - ((bends[1] - 18) / 10) ** 2
         if best is None or sc > best[0]:
             best = (sc, p1, bends)
     if best is None:
@@ -1162,12 +1241,13 @@ def solve_thumb(cl, g, tp, coarse=False):
 
 
 def thumb_ok(th):
-    """The phalanges clear of the case, the mound no more than pressed into
-    it, the thumb off the screen."""
+    """The phalanges clear of the case, the mound no more than lightly
+    pressed against it (the bumper stays in sight), the thumb off the
+    screen."""
     if th is None:
         return False
     cs = [c for _, c in th[2]]
-    return cs[0] >= -0.004 and min(cs[1:]) >= 0.0002 and thumb_off_screen(th[0][1:]) >= 0.0
+    return cs[0] >= -0.0025 and min(cs[1:]) >= 0.00035 and thumb_off_screen(th[0][1:]) >= 0.0
 
 
 def solve_fingers(cl, g, extra=0.0):
@@ -1222,7 +1302,8 @@ def glove_mesh(g, fingers, thumb, fa, hi, only=None):
     nf = 24 if hi else 6
     for fi, (pts, r, _) in enumerate(fingers):
         if want("f%d" % fi):
-            finger_tube(m, fine_pts(pts, hi), r, nf, hi, 0.1)
+            path = joint_path(pts, (0.0035, 0.003)) if hi else list(pts)
+            finger_tube(m, path, r, nf, hi, 0.1, joints=pts[1:3] if hi else None, narrow=0.05)
     b0, p1, p2, p3 = thumb[0]
     dm = nz(p1 - b0)
     if want("thenar"):
@@ -1241,55 +1322,59 @@ def glove_mesh(g, fingers, thumb, fa, hi, only=None):
                 cap1=e + dm * THENAR[2] * 0.6, seam_col=0)
     if want("thumb"):
         q = b0 + (p1 - b0) * 0.55                   # from inside the mound
-        pts = thumb_path([q, p1, p2, p3]) if hi else [q, p1, p2, p3]
-        finger_tube(m, pts, THUMB_R, nf, hi, THUMB_TAPER)
+        pts = joint_path([q, p1, p2, p3], (0.006, 0.0038)) if hi else [q, p1, p2, p3]
+        finger_tube(m, pts, THUMB_R, nf, hi, THUMB_TAPER, joints=[p1, p2] if hi else None, narrow=0.07)
     return m
 
 
-def thumb_path(pts, iters=3):
-    """The thumb's joints as a smooth curve (Chaikin corner cutting, the
-    ends kept): a gloved thumb bends round its knuckles, not at a point."""
+def joint_path(pts, fillets):
+    """A finger's axis through its joints: straight along the bones, each
+    joint rounded over `fillets[k]` (m) either side, the way a gloved
+    finger folds at a knuckle (not one even arc, not a sharp corner)."""
     P = [np.asarray(p, np.float64) for p in pts]
-    for _ in range(iters):
-        Q = [P[0]]
-        for a, b in zip(P, P[1:]):
-            Q += [a * 0.75 + b * 0.25, a * 0.25 + b * 0.75]
-        Q.append(P[-1])
-        P = Q
-    return P
-
-
-def fine_pts(pts, hi):
-    pts = list(pts)
-    if not hi:
-        return pts
+    out = [P[0]]
+    for k in range(1, len(P) - 1):
+        a, b, c = P[k - 1], P[k], P[k + 1]
+        f = min(fillets[k - 1], 0.4 * np.linalg.norm(b - a), 0.4 * np.linalg.norm(c - b))
+        q0, q2 = b + nz(a - b) * f, b + nz(c - b) * f
+        for t in (0.0, 0.25, 0.5, 0.75, 1.0):
+            out.append(q0 * (1 - t) ** 2 + b * 2 * t * (1 - t) + q2 * t * t)
+    out.append(P[-1])
     fine = []
-    for a, b in zip(pts, pts[1:]):
-        for t in (0.0, 0.25, 0.5, 0.75):
-            fine.append(a + (b - a) * t)
-    fine.append(pts[-1])
+    for a, b in zip(out, out[1:]):
+        L = np.linalg.norm(b - a)
+        k = max(1, int(math.ceil(L / 0.003)))
+        for t in range(k):
+            fine.append(a + (b - a) * t / k)
+    fine.append(out[-1])
     return fine
 
 
-def finger_tube(m, pts, r, n, hi, taper=0.1):
-    """A finger: rings along the joints, tapering (by `taper` along its
-    length), closed by a round (hemispherical) tip instead of
-    hazmat_suit.tube_along's cone."""
+def finger_tube(m, pts, r, n, hi, taper=0.1, joints=None, narrow=0.0):
+    """A finger: rings along its axis, tapering (by `taper` along its
+    length) and a little narrower (`narrow`) just before each of `joints`,
+    closed by a blunt round tip (the pad) instead of hazmat_suit.tube_along's
+    cone."""
     rings = []
     k = len(pts)
     acc = np.concatenate([[0.0], np.cumsum([np.linalg.norm(b - a) for a, b in zip(pts, pts[1:])])])
+    sj = []
+    for jp in (joints or []):
+        sj.append(acc[int(np.argmin([np.linalg.norm(p - jp) for p in pts]))])
     for i, p in enumerate(pts):
         d = pts[min(i + 1, k - 1)] - pts[max(i - 1, 0)]
         rr = r * (1.0 - taper * acc[i] / acc[-1])
+        for s_ in sj:
+            rr *= 1.0 - narrow * math.exp(-((acc[i] - s_ + 0.003) / 0.0045) ** 2)
         rings.append(hs.circle(p, d, rr, n))
     d = nz(pts[-1] - pts[-2])
     rt = r * (1.0 - taper)
     steps = 6 if hi else 3
     for j in range(1, steps):
         t = (math.pi / 2) * j / steps
-        rings.append(hs.circle(pts[-1] + d * rt * math.sin(t) * 0.95, d, rt * math.cos(t), n))
+        rings.append(hs.circle(pts[-1] + d * rt * math.sin(t) * 0.85, d, rt * math.cos(t), n))
     hs.loft(m, rings, "glove", "glove_l", lambda p: {}, cap0=pts[0] if hi else None,
-            cap1=pts[-1] + d * rt * 0.95, seam_col=0)
+            cap1=pts[-1] + d * rt * 0.85, seam_col=0)
 
 
 def gauntlet_axis(g, fa):
@@ -1366,24 +1451,158 @@ def glove_sdf(g, fingers, thumb, fa):
     return S, obs
 
 
-def press_on_case(me, cl, gap=0.0003):
+CONTACT_GAP = 0.0004      # the glove's least distance from the case (m)
+
+
+def press_on_case(me, cl, gap=CONTACT_GAP, band=0.0012):
     """Rubber pressed onto the case: what went into it comes out onto its
-    surface (a flat contact patch, its edge softened)."""
+    surface, and what was within `band` of it is drawn softly down onto it
+    (a pad flattening where it rests), the patch's edge eased."""
     co = hs.co_of(me)
+    nr = hs.nrm_of(me)
+    e = hs.edges_of(me)
+    sdv = cl.exact_many(co)
+    near = np.where(sdv < gap + band)[0]
     disp = np.zeros_like(co)
-    for it in range(2):
-        for i, pb in enumerate(co + disp):
+    for i in near:
+        v = Vector(co[i])
+        d, loc, n = cl.exact(v)
+        if loc is None:
+            continue
+        n = np.array(n)
+        if d < gap:
+            disp[i] = n * (gap - d)
+        elif nr[i] @ n < -0.6:                       # only where the rubber faces the case
+            x = (d - gap) / band                    # 0 .. 1
+            disp[i] = -n * (d - gap) * (1.0 - x) ** 2
+    disp = hs.laplace(disp, e, len(co), 2, 0.5)
+    hs.set_co(me, co + disp)
+    return push_out(me, cl, gap)
+
+
+def push_out(me, cl, gap=CONTACT_GAP, iters=4):
+    """Every vertex at least `gap` off the case (exact): those nearer are
+    moved out along the case's normal. Returns how many moved."""
+    moved = set()
+    for _ in range(iters):
+        co = hs.co_of(me)
+        sdv = cl.exact_many(co)
+        bad = np.where(sdv < gap)[0]
+        if len(bad) == 0:
+            break
+        for i in bad:
+            d, loc, n = cl.exact(Vector(co[i]))
+            if loc is not None:
+                co[i] = np.array(loc) + np.array(n) * gap * 1.02
+                moved.add(int(i))
+        hs.set_co(me, co)
+    return len(moved)
+
+
+def inside_by_rays(gt, v):
+    """Whether a point is inside a closed mesh (its BVH): crossings counted
+    along six rays, by majority (the nearest face's side misreads at
+    edges)."""
+    odd = 0
+    for dv in ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)):
+        D = Vector(dv)
+        o, cnt = v.copy(), 0
+        for _ in range(64):
+            hit = gt.ray_cast(o, D, 1.0)
+            if hit[0] is None:
+                break
+            cnt += 1
+            o = hit[0] + D * 1e-6
+        odd += cnt % 2
+    return odd >= 4
+
+
+def contact_report(ob, cl, label):
+    """The worst penetration (m, positive = into the case) of a glove
+    against the case: its vertices, its face centres and edge midpoints
+    into the case, and the case's surface (the solid's vertices) into the
+    glove. Logged; returns (worst depth, least clearance)."""
+    me = ob.data
+    co = hs.co_of(me)
+    pts = [co]
+    fc = np.zeros(len(me.polygons) * 3)
+    me.polygons.foreach_get("center", fc)
+    pts.append(fc.reshape(-1, 3))
+    ev = hs.edges_of(me)
+    pts.append((co[ev[:, 0]] + co[ev[:, 1]]) / 2)
+    P = np.concatenate(pts)
+    sdv = cl.exact_many(P)
+    worst_in = -sdv.min()
+    # the case into the glove
+    dg = bpy.context.evaluated_depsgraph_get()
+    gt = BVHTree.FromObject(ob, dg)
+    sc = cl.case_points()
+    worst_case, wc_at = -1.0, None
+    for pb in sc:
+        v = Vector(pb)
+        loc, n, _, d = gt.find_nearest(v, 0.004)
+        if loc is None:
+            continue
+        if (v - loc).dot(n) < 0 and d > worst_case and inside_by_rays(gt, v):
+            worst_case, wc_at = d, pb
+    worst = max(worst_in, worst_case if worst_case > 0 else -1.0)
+    log("contact %s: glove into case %.3f mm, case into glove %s, least clearance %.3f mm" % (
+        label, worst_in * 1000, "%.3f mm" % (worst_case * 1000) if worst_case > 0 else "none", sdv.min() * 1000),
+        "at", np.round(hs.g_of(P[[int(np.argmin(sdv))]])[0], 4), "/", None if wc_at is None else np.round(hs.g_of(np.array([wc_at]))[0], 4))
+    return worst, sdv.min()
+
+
+def clear_glove(ob, cl, gap=CONTACT_GAP, passes=6):
+    """The last word on contact: the glove's vertices, face centres and
+    edge midpoints pushed off the case, and any of the case's surface (its
+    corners, bumpers, screws) found inside the glove pushed out of it,
+    until nothing is nearer than `gap`."""
+    me = ob.data
+    for it in range(passes):
+        n_v = push_out(me, cl, gap)
+        co = hs.co_of(me)
+        polys = [list(p.vertices) for p in me.polygons]
+        fc = np.array([co[vs].mean(0) for vs in polys])
+        sdf = cl.exact_many(fc)
+        moved = 0
+        for fi in np.where(sdf < gap * 2)[0]:
+            vs = polys[fi]
+            ps = [fc[fi]] + [(co[a] + co[b]) / 2 for a, b in zip(vs, vs[1:] + vs[:1])]
+            for q in ps:
+                d, loc, n = cl.exact(Vector(q))
+                if loc is not None and d < gap:
+                    co[vs] += np.array(n) * (gap - d) * 1.05
+                    moved += 1
+                    break
+        hs.set_co(me, co)
+        bpy.context.view_layer.update()
+        gt = BVHTree.FromObject(ob, bpy.context.evaluated_depsgraph_get())
+        hits = 0
+        for pb in cl.case_points():
             v = Vector(pb)
-            loc, nn, _, d = cl.t.find_nearest(v, 0.006)
+            loc, n, fi, d = gt.find_nearest(v, gap * 2)
             if loc is None:
                 continue
-            sd = d if (v - loc).dot(nn) >= 0 else -d
-            if sd < gap:
-                disp[i] = np.array(loc + nn * gap) - co[i]
-        if it == 0:
-            disp = hs.laplace(disp, hs.edges_of(me), len(co), 2, 0.5) * 1.15
-    hs.set_co(me, co + disp)
-    return int(np.sum(np.linalg.norm(disp, axis=1) > 1e-5))
+            sdg = d if (v - loc).dot(n) >= 0 or not inside_by_rays(gt, v) else -d
+            if sdg < gap:
+                _, _, nb = cl.exact(loc)
+                nb = np.array(nb) if nb is not None else np.array(n)
+                for vi in me.polygons[fi].vertices:
+                    co[vi] += nb * (gap - sdg) * 1.05
+                hits += 1
+        hs.set_co(me, co)
+        log("glove contact pass", it, "vertices", n_v, "faces", moved, "case points", hits)
+        if n_v == 0 and moved == 0 and hits == 0:
+            break
+
+
+def push_out_low(m, cl, gap=CONTACT_GAP):
+    """The low glove after decimation (whose vertices can fall back into
+    the case, and whose large faces a case corner can poke through)."""
+    ob = to_object(m, "glove_lo_chk", smooth=False)
+    clear_glove(ob, cl, gap)
+    m.v = [np.array(p) for p in hs.g_of(hs.co_of(ob.data))]
+    return ob
 
 
 def glove_high(g, fingers, thumb, fa, cl):
@@ -1426,9 +1645,13 @@ def glove_high(g, fingers, thumb, fa, cl):
     gg = hs.g_of(hs.co_of(me))
     nr = hs.g_of(hs.nrm_of(me))
     h = np.zeros(len(gg))
-    chains = [(pts, r, (1, 2), (1.0, 1.0)) for pts, r, _ in fingers] + [(thumb[0], THUMB_R, (1, 2), (0.45, 1.0))]
-    for ci, (pts, r, joints, ks) in enumerate(chains):
-        for j, kk in zip(joints, ks):
+    # the joints: the bone's head showing as a knuckle on the back, short
+    # folds across the inside where the rubber bunches, fine stretch
+    # wrinkles over the knuckle, the pads fuller on the inside (the thumb
+    # fully, the fingers lighter)
+    chains = [(pts, r, 0.6) for pts, r, _ in fingers] + [(thumb[0], THUMB_R, 1.0)]
+    for ci, (pts, r, kk) in enumerate(chains):
+        for j in (1, 2):
             c = pts[j]
             d0, d1 = nz(pts[j] - pts[j - 1]), nz(pts[j + 1] - pts[j])
             d = nz(d0 + d1)
@@ -1442,18 +1665,30 @@ def glove_high(g, fingers, thumb, fa, cl):
             along = rel @ d
             radial = rel - np.outer(along, d)
             rad = np.linalg.norm(radial, axis=1) + 1e-9
-            near = (rad < r * 1.7) & (np.abs(along) < 0.011)
+            near = (rad < r * 1.8) & (np.abs(along) < 0.014)
             phi = np.arctan2(radial @ side, radial @ flex)
             cosang = np.cos(phi)
-            w_in = np.clip(cosang, 0, 1) ** 1.5
-            w_back = np.clip(-cosang + 0.2, 0, 1)
+            w_in = np.clip(cosang, 0, 1) ** 2
+            w_back = np.clip(-cosang, 0, 1)
             sd = 7.0 * ci + 3.1 * j
             wob = 0.0006 * np.sin(2 * phi + sd) + 0.0003 * np.sin(5 * phi + 1.7 * sd)
-            for o in (-0.0018, 0.0016):
-                h -= kk * 0.00055 * w_in * np.exp(-((along - o - wob) / 0.0008) ** 2) * near
+            h += kk * 0.0011 * w_back ** 1.5 * np.exp(-((along + 0.0008) / 0.0034) ** 2) * near
+            short = np.clip(0.35 + 0.9 * np.sin(2.5 * phi + 1.3 * sd), 0, 1)
+            for o, a in ((-0.0026, 0.7), (-0.0004, 1.0), (0.0019, 0.8)):
+                h -= kk * 0.0006 * a * w_in * short * np.exp(-((along - o - wob) / 0.0007) ** 2) * near
             brk = np.clip(0.55 + 0.6 * np.sin(3 * phi + 2.3 * sd), 0, 1)
-            for o, a in ((-0.0032, 0.7), (0.0, 1.0), (0.0034, 0.6)):
-                h -= kk * 0.00026 * a * w_back * brk * np.exp(-((along - o - wob * 1.4) / 0.0011) ** 2) * near
+            for o, a in ((-0.0022, 0.6), (0.0, 1.0), (0.0022, 0.6)):
+                h -= kk * 0.00018 * a * w_back * brk * np.exp(-((along - o - wob * 1.4) / 0.0006) ** 2) * near
+            # the pad of the bone beyond this joint
+            a_, b_ = pts[j], pts[j + 1]
+            ds = nz(b_ - a_)
+            L = np.linalg.norm(b_ - a_)
+            rel = gg - (a_ + b_) / 2
+            al2 = rel @ ds
+            rad2 = np.linalg.norm(rel - np.outer(al2, ds), axis=1)
+            fl2 = nz(flex - ds * (flex @ ds))
+            w2 = np.clip((rel @ fl2) / (rad2 + 1e-9), 0, 1) ** 2
+            h += kk * 0.0006 * w2 * np.exp(-(al2 / (0.32 * L)) ** 2) * (rad2 < r * 1.6)
     axis = gauntlet_axis(g, fa)
     s_of, a_of = gauntlet_coords(gg, g, axis)
     gaunt = s_of > -0.02
@@ -1464,11 +1699,14 @@ def glove_high(g, fingers, thumb, fa, cl):
     e = hs.edges_of(me)
     h = hs.laplace(h, e, len(gg), 1, 0.5)
     hs.set_co(me, hs.b_of(gg + nr * h[:, None]))
-    press_on_case(me, cl)
-    hs.remesh(ob, 0.0009)                   # no folds at the contact patch's edge
+    hs.remesh(ob, 0.0009)
     hs.smooth_mesh(ob, 1, 0.4)
-    log("glove pressed onto the case at %d vertices" % press_on_case(ob.data, cl))
+    press_on_case(ob.data, cl)          # pads drawn flat onto it, what went in out
+    hs.remesh(ob, 0.0009)               # no folds left at the patches' edges
+    hs.smooth_mesh(ob, 1, 0.3)
+    clear_glove(ob, cl)                 # last: nothing nearer the case than the gap
     me = ob.data
+    contact_report(ob, cl, "high")
     log("glove high", len(me.vertices))
     return ob
 
@@ -2317,12 +2555,15 @@ def build_all():
     for k, m in lowm.items():
         dev_low.merge(m)
     dl = to_object(dev_low, "device_lo")
-    cl = Clear(dl)
+    cl = Clear(lowm)
     fa = forearm_dir()
     log("forearm direction (device frame)", np.round(fa, 3))
     return lowm, scr, dev_low, dl, cl, fa
 
 
+
+
+GRIP_REF = (0.018, -0.038, math.radians(35))      # the approved grip (palm behind the case's lower half)
 
 
 def palm_overhang(g):
@@ -2376,7 +2617,9 @@ def place_hand(cl):
                         u = np.array([math.sin(al), math.cos(al)])
                         if nz(p2[:2] - b0[:2]) @ u < 0.3:
                             continue
-                        cands.append((ovh / 0.004 + inn / 0.004 + abs(math.degrees(al) - 37) / 10, ox, oy, ang, (tx, ty, al, base_n, lift)))
+                        # near the grip already approved (its framing in game)
+                        moved = 0.5 * (math.hypot(ox - GRIP_REF[0], oy - GRIP_REF[1]) / 0.01 + abs(ang - GRIP_REF[2]) / math.radians(10))
+                        cands.append((ovh / 0.004 + inn / 0.004 + moved + abs(math.degrees(al) - 37) / 10, ox, oy, ang, (tx, ty, al, base_n, lift)))
     cands.sort(key=lambda c: c[0])
     log("thumb candidates", len(cands))
     good = []
@@ -2488,6 +2731,9 @@ def run_all():
     set_idc_fn(gh, lambda p: (ID["glove"], 0.0, 0.45))
     ax = gauntlet_axis(g, fa)
     glm = glove_low(gh, 1900, keep=lambda P: gauntlet_coords(P, g, ax)[0] < 0.036)   # under the sleeve from 0.024
+    lob = push_out_low(glm, cl)          # the decimate can move vertices back into the case
+    contact_report(lob, cl, "low")
+    bpy.data.objects.remove(lob)
     slm = sleeve_mesh(g, fa, False)[0]
     tpm = tape_mesh(g, fa, False)
     hand = Mesh().merge(glm).merge(slm).merge(tpm)
@@ -2743,6 +2989,14 @@ def main():
         Vh = [("front", (-0.06, -0.02, 0.30), (-0.012, -0.03, 0)), ("thumb", (-0.17, -0.12, 0.20), (-0.025, -0.04, 0)),
               ("left", (-0.32, -0.05, 0.02), (-0.03, -0.04, 0)), ("back", (0.0, -0.02, -0.45), (0, -0.04, 0)),
               ("behind_below", (0.08, -0.30, -0.24), (-0.015, -0.04, -0.01))]
+        # tight on the contacts: the index fingertip (from behind, below,
+        # right), the lower left corner and the thumb (from the front)
+        d_bb, d_fr = nz(np.array([0.26, -0.295, -0.288])), nz(np.array([-0.048, 0.01, 0.30]))
+        tip = fingers[0][0][-1]
+        tc = (thumb[0][1] + thumb[0][3]) / 2
+        Vh += [("zoom_index", tuple(tip + d_bb * 0.09), tuple(tip)),
+               ("zoom_corner", tuple(np.array([-0.046, -0.066, 0.010]) + d_fr * 0.10), (-0.046, -0.066, 0.010)),
+               ("zoom_thumb", tuple(tc + d_fr * 0.14), tuple(tc))]
         clay_preview([dl, so, gh], os.path.join(OUT, "shape_hand_glove"), Vh, (600, 600), lens=60)
         return
     if STAGE == "shape":
