@@ -10,12 +10,18 @@ door with a sliding latch on the back, Phillips screws, worn paint and
 scuffs, stencilled markings (drawn here with a segment font, no font files).
 
 The hand: the hazmat suit's gauntlet glove (tools/blender/hazmat_suit.py:
-the same palm rings and finger sizes, a slimmer tapered thumb, voxel-remeshed
-high with knuckle creases, gauntlet bunching and a rolled lip, decimated low)
-posed round the device: each finger joint bends as far as it can without
-entering the case (so the fingers wrap the edges and touch without
-clipping); the thumb comes over the left edge and rests, nearly straight,
-on the front by the lower left of the bezel, pointing up and in. Then the
+the same palm rings and finger sizes) posed round the device as a hand
+holds it: the palm behind the case, each finger joint bending as far as it
+can without entering the case (so the fingers wrap the right edge and touch
+without clipping), the thumb's metacarpal inside a thenar mound that cups
+round the left edge, its two phalanges coming over the edge from the
+knuckle and resting, slim and tapered, on the front by the lower left of
+the bezel, pointing up and in. The high is one smooth form: the parts'
+voxel union drawn out onto their smooth blend (palm and mound broadly, the
+thumb out of the mound, small webs at the fingers), soft creases (deep
+inside the bends, loose broken wrinkles over the knuckles), gauntlet
+bunching and a rolled lip, pressed flat where it meets the case; the low
+is decimated from it, without what the sleeve hides. Then the
 suit's sleeve gathered over the gauntlet under a band of duct tape, with
 compression folds, running back along the forearm out of view.
 
@@ -1018,11 +1024,11 @@ def wrap_chain(cl, p0, d0, kax, lens, r, lims, gap=0.00035, rtip=0.9):
 PAL = [(0.180, 0.0, 0.044, 0.047), (0.152, 0.0, 0.0425, 0.045), (0.122, 0.0, 0.039, 0.0415), (0.096, 0.0, 0.0335, 0.0385),
        (0.070, 0.002, 0.026, 0.0405), (0.036, 0.003, 0.0215, 0.0465), (0.004, 0.002, 0.0195, 0.0475), (-0.014, 0.001, 0.016, 0.0445)]
 FING = [(0.031, 0.0112, 0.074), (0.0105, 0.0117, 0.082), (-0.0105, 0.0112, 0.077), (-0.030, 0.0100, 0.062)]
-THUMB_R = 0.0112                 # a little slimmer than the suit's own (0.0128): it is right by the eye
-THUMB_L = (0.032, 0.0235, 0.0194)
-THUMB_MC = 0.036                 # the metacarpal, from its root in the thenar (gloved)
-THUMB_TAPER = 0.25               # tip radius = THUMB_R * (1 - taper)
-
+THUMB_R = 0.0115                 # at the knuckle: a little slimmer than the suit's own (0.0128), it is right by the eye
+THUMB_L = (0.034, 0.027)         # the two phalanges that read as the thumb (gloved, the tip's rubber included)
+THUMB_MC = 0.048                 # the metacarpal, from the wrist (CMC) to the knuckle, inside the thenar mound
+THUMB_TAPER = 0.22               # tip radius = THUMB_R * (1 - taper)
+THENAR = (0.0125, 0.0185, 0.0108)   # the mound's radius at the wrist, at its fullest, at its end by the knuckle
 
 class Grip:
     """The hand's frame on the device: palm centre (at the finger bases)
@@ -1048,32 +1054,37 @@ SPREAD = [math.radians(a) for a in (-4, 4, 12, 22)]
 
 
 def thumb_r(t):
-    """The thumb's radius at t (0 base .. 1 tip)."""
+    """The thumb's radius at t (0 knuckle .. 1 tip)."""
     return THUMB_R * (1.0 - THUMB_TAPER * t)
 
 
+def thenar_r(t):
+    """The thenar mound's radius along the metacarpal (0 wrist .. 1 knuckle)."""
+    r0, rm, r1 = THENAR
+    return r0 + (rm - r0) * hs.sstep(0.0, 0.42, t) - (rm - r1) * hs.sstep(0.42, 1.0, t)
+
+
 def thumb_base(g, base_n):
-    """The thumb's root in the palm (the metacarpal's base)."""
-    return g.at(0.090, 0.026, base_n, half=0.021)
+    """The thumb's root at the wrist (the CMC joint, the metacarpal's base),
+    at the palm's thumb side, which cups forward round the case's left edge
+    (base_n palmward, i.e. towards the front)."""
+    return g.at(0.082, 0.030, base_n, half=0.021)
 
 
-def thumb_front(tx, ty, alpha, lift=math.radians(12)):
-    """The thumb's last three joints, from the tip back: the pad resting on
-    the front face at (tx, ty), the thumb pointing up and in at alpha from
-    the case's vertical, the distal joint nearly flat, the middle one
-    lifting off the face towards the case's edge."""
+def thumb_front(tx, ty, alpha, lift=math.radians(8)):
+    """The distal phalanx, from the tip back: the pad resting on the front
+    face at (tx, ty), pointing up and in at alpha from the case's vertical,
+    the joint (IP) lifting a little off the face. Returns (ip, tip)."""
     u = np.array([math.sin(alpha), math.cos(alpha), 0.0])
     z = np.array([0.0, 0.0, 1.0])
-    p4 = np.array([tx, ty, ZF + thumb_r(1.0) + 0.0004])
-    d3 = math.radians(4)
-    p3 = p4 - THUMB_L[2] * (u * math.cos(d3) - z * math.sin(d3))
+    p3 = np.array([tx, ty, ZF + thumb_r(1.0) + 0.0004])
     p2 = p3 - THUMB_L[1] * (u * math.cos(lift) - z * math.sin(lift))
-    return p2, p3, p4
+    return p2, p3
 
 
 def thumb_off_screen(pts):
-    """How far (m, negative = over it) the thumb keeps off the bezel and
-    screen where it lies over the front."""
+    """How far (m, negative = over it) the thumb (knuckle, IP, tip) keeps off
+    the bezel and screen where it lies over the front."""
     worst = 1.0
     tot = sum(np.linalg.norm(b - a) for a, b in zip(pts, pts[1:]))
     acc = 0.0
@@ -1086,6 +1097,10 @@ def thumb_off_screen(pts):
             r = thumb_r((acc + L * t) / tot)
             worst = min(worst, math.hypot(p[0] - SC[0], p[1] - SC[1]) - r - (BZ_RO - 0.0005))
         acc += L
+    # the round tip, beyond the last joint
+    d = nz(pts[-1] - pts[-2])
+    q = pts[-1] + d * thumb_r(1.0) * 0.95
+    worst = min(worst, math.hypot(q[0] - SC[0], q[1] - SC[1]) - 0.002 - (BZ_RO - 0.0005))
     return worst
 
 
@@ -1094,15 +1109,23 @@ def bend(a, b, c):
 
 
 def solve_thumb(cl, g, tp, coarse=False):
-    """The thumb resting on the front (a relaxed one-handed grip): tp = (tip
-    x, tip y, alpha, root's palmward offset, middle joint's lift). Its last three joints are laid
-    on the face by thumb_front(); the knuckle between them and the root in
-    the palm is the point on the circle the two bones allow that keeps
-    clearest of the case and bends least. Returns (joints, radius, [(bend
-    degrees, clearance), ...]) or None when the root can't reach."""
+    """The thumb as a hand has it: the metacarpal inside the thenar mound
+    from the wrist to the knuckle (MCP) by the case's left edge, then the
+    two phalanges, the distal one resting on the front (thumb_front). tp =
+    (tip x, tip y, alpha, the root's palmward offset, the IP's lift). The
+    knuckle is the point on the circle the bones allow that keeps the
+    proximal phalanx clearest of the case, bending least. Returns ([cmc,
+    mcp, ip, tip], radius, [(bend degrees, clearance) at the MCP, the IP,
+    the tip]) or None when the root can't reach."""
     tx, ty, alpha, base_n, lift = tp
     b0 = thumb_base(g, base_n)
-    p2, p3, p4 = thumb_front(tx, ty, alpha, lift)
+    p2, p3 = thumb_front(tx, ty, alpha, lift)
+    # the pad rests on what is there (the bezel's lip, a key), not in it
+    for _ in range(2):
+        c_ds = min(cl.seg(p2, p3, thumb_r(0.55), thumb_r(1.0), 9), cl.sd(p3 + nz(p3 - p2) * thumb_r(1.0) * 0.6) - thumb_r(1.0) * 0.8)
+        if c_ds >= 0.0003:
+            break
+        p2, p3 = p2 + np.array([0, 0, 0.0004 - c_ds]), p3 + np.array([0, 0, 0.0004 - c_ds])
     L0, L1 = THUMB_MC, THUMB_L[0]
     dv = p2 - b0
     d = np.linalg.norm(dv)
@@ -1114,31 +1137,37 @@ def solve_thumb(cl, g, tp, coarse=False):
     c = b0 + ax * a
     e1 = nz(np.cross(ax, [0.0, 0.0, 1.0]) if abs(ax[2]) < 0.95 else np.cross(ax, [1.0, 0.0, 0.0]))
     e2 = np.cross(ax, e1)
-    tot = L0 + L1 + THUMB_L[1] + THUMB_L[2]
-    rs = [thumb_r(0.0), thumb_r(L0 / tot), thumb_r((L0 + L1) / tot), thumb_r((tot - THUMB_L[2]) / tot), thumb_r(1.0)]
+    tot = L1 + THUMB_L[1]
+    rs = [thumb_r(0.0), thumb_r(L1 / tot), thumb_r(1.0)]
     best = None
-    for k in range(12 if coarse else 24):
-        w = 2 * math.pi * k / (12 if coarse else 24)
+    K = 24 if coarse else 48
+    for k in range(K):
+        w = 2 * math.pi * k / K
         p1 = c + h * (e1 * math.cos(w) + e2 * math.sin(w))
-        bends = (bend(b0, p1, p2), bend(p1, p2, p3), bend(p2, p3, p4))
-        if bends[0] > 60 or bends[1] > 40:
+        bends = (bend(b0, p1, p2), bend(p1, p2, p3))
+        if bends[0] > 58 or bends[1] > 34:
             continue
-        clr = min(cl.seg(b0, p1, rs[0], rs[1], 5), cl.seg(p1, p2, rs[1], rs[2], 5))
-        sc = min(clr, 0.002) * 4000 - (bends[0] / 60) ** 2 - (bends[1] / 40) ** 2
+        c_px = cl.seg(p1, p2, rs[0], rs[1], 5)
+        c_mc = cl.seg(b0, p1, THENAR[0] * 0.7, THENAR[2], 5)
+        sc = min(c_px, 0.002) * 4000 + min(c_mc + 0.004, 0.0) * 3000 - (bends[0] / 58) ** 2 - (bends[1] / 34) ** 2
         if best is None or sc > best[0]:
-            best = (sc, p1, bends, clr)
+            best = (sc, p1, bends)
     if best is None:
         return None
-    _, p1, bends, clr = best
-    pts = [b0, p1, p2, p3, p4]
-    cs = [cl.seg(b0, p1, rs[0], rs[1]), cl.seg(p1, p2, rs[1], rs[2]), cl.seg(p2, p3, rs[2], rs[3], 9), cl.seg(p3, p4, rs[3], rs[4], 9)]
-    info = [(bends[0], cs[0]), (bends[1], cs[1]), (bends[2], cs[2]), (0.0, cs[3])]
+    _, p1, bends = best
+    pts = [b0, p1, p2, p3]
+    cs = [cl.seg(b0, p1, THENAR[0] * 0.7, THENAR[2]), cl.seg(p1, p2, rs[0], rs[1], 9), cl.seg(p2, p3, rs[1], rs[2], 9)]
+    info = [(bends[0], cs[0]), (bends[1], cs[1]), (0.0, cs[2])]
     return (pts, THUMB_R, info)
 
 
 def thumb_ok(th):
-    """Clear of the case and off the screen."""
-    return th is not None and min(c for _, c in th[2]) >= 0.0002 and thumb_off_screen(th[0][1:]) >= 0.0
+    """The phalanges clear of the case, the mound no more than pressed into
+    it, the thumb off the screen."""
+    if th is None:
+        return False
+    cs = [c for _, c in th[2]]
+    return cs[0] >= -0.004 and min(cs[1:]) >= 0.0002 and thumb_off_screen(th[0][1:]) >= 0.0
 
 
 def solve_fingers(cl, g, extra=0.0):
@@ -1156,49 +1185,90 @@ def solve_fingers(cl, g, extra=0.0):
     return fingers, score
 
 
-def glove_mesh(g, fingers, thumb, fa, hi):
-    """The glove (as hazmat_suit.build_glove): palm and gauntlet rings,
-    finger and thumb tubes; the gauntlet bends from the palm's line to the
-    forearm's (fa)."""
+def glove_mesh(g, fingers, thumb, fa, hi, only=None):
+    """The glove (as hazmat_suit.build_glove) as parts: "palm" (palm and
+    gauntlet rings; the gauntlet bends from the palm's line to the
+    forearm's, fa), "f0".."f3" (finger tubes), "thenar" (the mound round
+    the thumb's metacarpal) and "thumb" (the two phalanges, rising out of
+    the mound). only: build just that part."""
     m = hs.MB()
     n = 40 if hi else 10
-    rings = []
-    axis = gauntlet_axis(g, fa)
-    for (s, ox, rx, rz) in PAL:
-        if s <= 0.09:
-            c = g.at(s, 0.0, ox, half=rx)
-            t = -g.f
-            un, ul = g.n, g.l
-        else:
-            c, t = axis(s - 0.09)
-            ul = nz(g.l - t * (g.l @ t))
-            un = np.cross(ul, t)
-            if un @ g.n < 0:
-                un = -un
-            c = c + un * ox
-        rings.append([c + un * math.cos(2 * math.pi * k / n) * rx + ul * math.sin(2 * math.pi * k / n) * rz for k in range(n)])
-    rings = rings[::-1]          # from the gauntlet's top to the palm's end
-    if hi:
-        dense = []
-        for a, b in zip(rings, rings[1:]):
-            for t in (0.0, 0.33, 0.66):
-                dense.append([pa + (pb - pa) * t for pa, pb in zip(a, b)])
-        dense.append(rings[-1])
-        rings = dense
-    end = g.at(-0.020, 0.0, 0.001, half=0.016)
-    hs.loft(m, rings, "glove", "glove_l", lambda p: {}, cap1=end, cap0=np.mean(rings[0], 0) if hi else None, seam_col=0)
-    nf = 24 if hi else 6
-    for fi, (pts, r, _) in enumerate(fingers + [thumb]):
-        pts = list(pts)
+    want = lambda k: only is None or only == k
+    if want("palm"):
+        rings = []
+        axis = gauntlet_axis(g, fa)
+        for (s, ox, rx, rz) in PAL:
+            if s <= 0.09:
+                c = g.at(s, 0.0, ox, half=rx)
+                un, ul = g.n, g.l
+            else:
+                c, t = axis(s - 0.09)
+                ul = nz(g.l - t * (g.l @ t))
+                un = np.cross(ul, t)
+                if un @ g.n < 0:
+                    un = -un
+                c = c + un * ox
+            rings.append([c + un * math.cos(2 * math.pi * k / n) * rx + ul * math.sin(2 * math.pi * k / n) * rz for k in range(n)])
+        rings = rings[::-1]          # from the gauntlet's top to the palm's end
         if hi:
-            fine = []
-            for a, b in zip(pts, pts[1:]):
-                for t in (0.0, 0.25, 0.5, 0.75):
-                    fine.append(a + (b - a) * t)
-            fine.append(pts[-1])
-            pts = fine
-        finger_tube(m, pts, r, nf, hi, THUMB_TAPER if fi == len(fingers) else 0.1)
+            dense = []
+            for a, b in zip(rings, rings[1:]):
+                for t in (0.0, 0.33, 0.66):
+                    dense.append([pa + (pb - pa) * t for pa, pb in zip(a, b)])
+            dense.append(rings[-1])
+            rings = dense
+        end = g.at(-0.020, 0.0, 0.001, half=0.016)
+        hs.loft(m, rings, "glove", "glove_l", lambda p: {}, cap1=end, cap0=np.mean(rings[0], 0) if hi else None, seam_col=0)
+    nf = 24 if hi else 6
+    for fi, (pts, r, _) in enumerate(fingers):
+        if want("f%d" % fi):
+            finger_tube(m, fine_pts(pts, hi), r, nf, hi, 0.1)
+    b0, p1, p2, p3 = thumb[0]
+    dm = nz(p1 - b0)
+    if want("thenar"):
+        # the mound: round the metacarpal, its fullest a little towards the
+        # palm's middle and palmward, closed by round ends
+        inw = nz(-g.l - dm * (-g.l @ dm))
+        pal = nz(g.n - dm * (g.n @ dm))
+        rings = []
+        K = 14 if hi else 5
+        e = b0 + (p1 - b0) * 0.86                   # it ends just short of the knuckle, in the thumb
+        for i in range(K + 1):
+            t = i / K
+            c = b0 + (e - b0) * t + (inw * 0.004 + pal * 0.003) * math.sin(math.pi * t)
+            rings.append(hs.circle(c, dm, thenar_r(t), n))
+        hs.loft(m, rings, "glove", "glove_l", lambda p: {}, cap0=b0 - dm * THENAR[0] * 0.9,
+                cap1=e + dm * THENAR[2] * 0.6, seam_col=0)
+    if want("thumb"):
+        q = b0 + (p1 - b0) * 0.55                   # from inside the mound
+        pts = thumb_path([q, p1, p2, p3]) if hi else [q, p1, p2, p3]
+        finger_tube(m, pts, THUMB_R, nf, hi, THUMB_TAPER)
     return m
+
+
+def thumb_path(pts, iters=3):
+    """The thumb's joints as a smooth curve (Chaikin corner cutting, the
+    ends kept): a gloved thumb bends round its knuckles, not at a point."""
+    P = [np.asarray(p, np.float64) for p in pts]
+    for _ in range(iters):
+        Q = [P[0]]
+        for a, b in zip(P, P[1:]):
+            Q += [a * 0.75 + b * 0.25, a * 0.25 + b * 0.75]
+        Q.append(P[-1])
+        P = Q
+    return P
+
+
+def fine_pts(pts, hi):
+    pts = list(pts)
+    if not hi:
+        return pts
+    fine = []
+    for a, b in zip(pts, pts[1:]):
+        for t in (0.0, 0.25, 0.5, 0.75):
+            fine.append(a + (b - a) * t)
+    fine.append(pts[-1])
+    return fine
 
 
 def finger_tube(m, pts, r, n, hi, taper=0.1):
@@ -1243,35 +1313,162 @@ def gauntlet_axis(g, fa):
     return at
 
 
-def glove_high(g, fingers, thumb, fa):
-    """hazmat_suit.glove_high on the posed glove: voxel union, knuckle
-    creases, gauntlet bunching, rolled top lip."""
+def part_sdf(ob, reach=0.03, flip=False):
+    """Signed distance (m, negative inside) to a closed part, for points in
+    the device's frame; `reach` for points farther off. flip: the part's
+    faces wind inwards."""
+    dg = bpy.context.evaluated_depsgraph_get()
+    t = BVHTree.FromObject(ob, dg)
+
+    def f(P):
+        out = np.full(len(P), reach)
+        for i, pb in enumerate(hs.b_of(P)):
+            v = Vector(pb)
+            loc, nn, _, d = t.find_nearest(v, reach)
+            if loc is not None:
+                out[i] = d if ((v - loc).dot(nn) >= 0) != flip else -d
+        return out
+    return f
+
+
+def smin(a, b, k):
+    """Polynomial smooth minimum (a blend of radius about k)."""
+    h = np.clip(0.5 + 0.5 * (b - a) / k, 0.0, 1.0)
+    return b * (1 - h) + a * h - k * h * (1 - h)
+
+
+def glove_sdf(g, fingers, thumb, fa):
+    """The glove as one smooth form: the palm and the thenar mound blend
+    broadly, the thumb rises out of the mound, the fingers join the palm
+    with small webs (but not each other)."""
+    obs, fs = [], {}
+    for k in ["palm", "thenar", "thumb"] + ["f%d" % i for i in range(len(fingers))]:
+        ob = hs.to_object(glove_mesh(g, fingers, thumb, fa, True, only=k), "sdf_" + k)
+        hs.remesh(ob, 0.0012)        # a clean closed surface (the gauntlet's loft folds inside its bend)
+        f = part_sdf(ob)
+        # the loft's winding: a point well inside must read negative
+        inside = {"palm": g.at(0.04, 0.0, 0.0, half=0.0215), "thenar": (thumb[0][0] + thumb[0][1]) / 2,
+                  "thumb": thumb[0][2]}.get(k)
+        if inside is None:
+            pts = fingers[int(k[1])][0]
+            inside = pts[1]
+        if f(np.array([inside]))[0] > 0:
+            f = part_sdf(ob, flip=True)
+            log("glove part", k, "winds inwards")
+        fs[k] = f
+        obs.append(ob)
+
+    def S(P):
+        d = smin(fs["palm"](P), fs["thenar"](P), 0.012)
+        d = smin(d, fs["thumb"](P), 0.006)
+        fing = np.min([fs["f%d" % i](P) for i in range(len(fingers))], axis=0)
+        return smin(d, fing, 0.0035)
+    return S, obs
+
+
+def press_on_case(me, cl, gap=0.0003):
+    """Rubber pressed onto the case: what went into it comes out onto its
+    surface (a flat contact patch, its edge softened)."""
+    co = hs.co_of(me)
+    disp = np.zeros_like(co)
+    for it in range(2):
+        for i, pb in enumerate(co + disp):
+            v = Vector(pb)
+            loc, nn, _, d = cl.t.find_nearest(v, 0.006)
+            if loc is None:
+                continue
+            sd = d if (v - loc).dot(nn) >= 0 else -d
+            if sd < gap:
+                disp[i] = np.array(loc + nn * gap) - co[i]
+        if it == 0:
+            disp = hs.laplace(disp, hs.edges_of(me), len(co), 2, 0.5) * 1.15
+    hs.set_co(me, co + disp)
+    return int(np.sum(np.linalg.norm(disp, axis=1) > 1e-5))
+
+
+def glove_high(g, fingers, thumb, fa, cl):
+    """hazmat_suit.glove_high on the posed glove, as one smooth form: the
+    parts' voxel union drawn out onto their smooth blend (glove_sdf), then
+    soft creases at the knuckles (deep on the inside of the bend, loose
+    broken wrinkles over the back), gauntlet bunching, the rolled top lip,
+    and pressed onto the case."""
     mb = glove_mesh(g, fingers, thumb, fa, True)
     ob = hs.to_object(mb, "glove_hi")
+    hs.remesh(ob, 0.0011)
+    hs.smooth_mesh(ob, 2, 0.5)
+    S, sdf_obs = glove_sdf(g, fingers, thumb, fa)
+    # Newton steps onto the blend's surface along its gradient (central
+    # differences), only where the union and the blend differ
+    eps = 0.0003
+    e = hs.edges_of(ob.data)
+    for it in range(4):
+        me = ob.data
+        gg = hs.g_of(hs.co_of(me))
+        d = S(gg)
+        act = np.abs(d) > 2e-5
+        log("glove blend pass", it, "%d vertices off, max %.2f mm" % (act.sum(), np.abs(d).max() * 1000))
+        if not act.any():
+            break
+        P = gg[act]
+        grad = np.stack([(S(P + dv) - S(P - dv)) / (2 * eps) for dv in np.eye(3) * eps], 1)
+        g2 = np.maximum(np.sum(grad * grad, 1), 0.25)
+        step = np.zeros_like(gg)
+        step[act] = -(d[act] / g2)[:, None] * grad
+        ln = np.linalg.norm(step, axis=1, keepdims=True)
+        step *= np.minimum(1.0, 0.004 / np.maximum(ln, 1e-12))
+        step = hs.laplace(step, e, len(gg), 1, 0.5)
+        hs.set_co(me, hs.b_of(gg + step))
+    for o in sdf_obs:
+        bpy.data.objects.remove(o)
     hs.remesh(ob, 0.0011)
     hs.smooth_mesh(ob, 3, 0.5)
     me = ob.data
     gg = hs.g_of(hs.co_of(me))
     nr = hs.g_of(hs.nrm_of(me))
     h = np.zeros(len(gg))
-    for pts, r, _ in fingers + [thumb]:
-        for j in (1, 2):
+    chains = [(pts, r, (1, 2), (1.0, 1.0)) for pts, r, _ in fingers] + [(thumb[0], THUMB_R, (1, 2), (0.45, 1.0))]
+    for ci, (pts, r, joints, ks) in enumerate(chains):
+        for j, kk in zip(joints, ks):
             c = pts[j]
-            d = nz(pts[j + 1] - pts[j - 1])
-            along = (gg - c) @ d
-            rad = np.linalg.norm((gg - c) - np.outer(along, d), axis=1)
-            near = (rad < r * 1.8) & (np.abs(along) < 0.012)
-            for o in (-0.0035, 0.0, 0.0035):
-                h -= 0.0007 * np.exp(-((along - o) / 0.0011) ** 2) * near
+            d0, d1 = nz(pts[j] - pts[j - 1]), nz(pts[j + 1] - pts[j])
+            d = nz(d0 + d1)
+            flex = d1 - d0
+            flex = flex - d * (flex @ d)
+            if np.linalg.norm(flex) < 0.05:
+                flex = g.n - d * (g.n @ d)
+            flex = nz(flex)
+            side = np.cross(d, flex)
+            rel = gg - c
+            along = rel @ d
+            radial = rel - np.outer(along, d)
+            rad = np.linalg.norm(radial, axis=1) + 1e-9
+            near = (rad < r * 1.7) & (np.abs(along) < 0.011)
+            phi = np.arctan2(radial @ side, radial @ flex)
+            cosang = np.cos(phi)
+            w_in = np.clip(cosang, 0, 1) ** 1.5
+            w_back = np.clip(-cosang + 0.2, 0, 1)
+            sd = 7.0 * ci + 3.1 * j
+            wob = 0.0006 * np.sin(2 * phi + sd) + 0.0003 * np.sin(5 * phi + 1.7 * sd)
+            for o in (-0.0018, 0.0016):
+                h -= kk * 0.00055 * w_in * np.exp(-((along - o - wob) / 0.0008) ** 2) * near
+            brk = np.clip(0.55 + 0.6 * np.sin(3 * phi + 2.3 * sd), 0, 1)
+            for o, a in ((-0.0032, 0.7), (0.0, 1.0), (0.0034, 0.6)):
+                h -= kk * 0.00026 * a * w_back * brk * np.exp(-((along - o - wob * 1.4) / 0.0011) ** 2) * near
     axis = gauntlet_axis(g, fa)
     s_of, a_of = gauntlet_coords(gg, g, axis)
     gaunt = s_of > -0.02
-    h += hs.comp_folds(s_of, a_of, 0.013, 0.02, 0.012, 0.0022, np.pi, 82, wrap=0.7, diamond=0.4) * gaunt
+    # the gauntlet bunching, under the sleeve (below it the wrist runs smooth into the palm)
+    h += hs.comp_folds(s_of, a_of, 0.034, 0.02, 0.012, 0.0012, np.pi, 82, wrap=0.7, diamond=0.4) * gaunt
     h += 0.0012 * np.exp(-((s_of - 0.081) / 0.002) ** 2)
     h += 0.0004 * hs.snoise(gg, 91, 0.02, 2)
     e = hs.edges_of(me)
     h = hs.laplace(h, e, len(gg), 1, 0.5)
     hs.set_co(me, hs.b_of(gg + nr * h[:, None]))
+    press_on_case(me, cl)
+    hs.remesh(ob, 0.0009)                   # no folds at the contact patch's edge
+    hs.smooth_mesh(ob, 1, 0.4)
+    log("glove pressed onto the case at %d vertices" % press_on_case(ob.data, cl))
+    me = ob.data
     log("glove high", len(me.vertices))
     return ob
 
@@ -1310,8 +1507,18 @@ def gauntlet_coords(gg, g, axis):
     return s_of, a_of
 
 
-def glove_low(hi_ob, target):
+def glove_low(hi_ob, target, keep=None):
+    """Decimated to `target` triangles; keep(points) -> mask: the vertices
+    worth triangles (what the sleeve hides is cut first)."""
     lo = hs.mesh_copy(hi_ob, "glove_lo")
+    if keep is not None:
+        bm = bmesh.new()
+        bm.from_mesh(lo.data)
+        bm.verts.ensure_lookup_table()
+        k = keep(hs.g_of(np.array([v.co[:] for v in bm.verts])))
+        bmesh.ops.delete(bm, geom=[v for v, kk in zip(bm.verts, k) if not kk], context="VERTS")
+        bm.to_mesh(lo.data)
+        bm.free()
     mdf = lo.modifiers.new("dec", "DECIMATE")
     mdf.ratio = target / max(1, sum(len(p.vertices) - 2 for p in lo.data.polygons))
     mdf.use_collapse_triangulate = True
@@ -2116,40 +2323,60 @@ def build_all():
     return lowm, scr, dev_low, dl, cl, fa
 
 
-GRIP0 = (0.005, 0.026, math.radians(46))      # the first (approved) grip's place, kept near if possible
+
+
+def palm_overhang(g):
+    """How far (m, summed over the rim) the palm's sides reach out past the
+    case's left and right edges: the palm belongs behind the case, only the
+    thenar mound wrapping round its left edge (the wrist below the case is
+    where the forearm comes from)."""
+    tot = 0.0
+    for s_ in (0.0, 0.02, 0.04, 0.06):
+        p = g.O - g.f * s_ + g.l * 0.045
+        tot += max(0.0, -HX - 0.004 - p[0])
+        p = g.O - g.f * s_ - g.l * 0.045
+        tot += max(0.0, p[0] - HX - 0.004)
+    return tot
 
 
 def place_hand(cl):
-    """Searches the hand's place and the thumb's lie: the thumb's pad
-    resting on the front by the lower left of the bezel, pointing up and in
-    (30-45 degrees), its knuckles bent gently, clear of the case and off the
-    screen; then keeps the one whose fingers fit best round the right side,
-    staying near the first grip."""
+    """Searches the hand's place and the thumb's lie: the palm behind the
+    case, the thumb's pad resting on the front by the lower left of the
+    bezel pointing up and in (30-45 degrees), its knuckle (MCP) by the
+    case's left edge, the joints bent gently, clear of the case and off the
+    screen; then keeps the one whose fingers fit best round the right side."""
     fronts = []
-    for tx in (-0.036, -0.032, -0.028):
-        for ty in (-0.034, -0.028, -0.022, -0.016):
+    for tx in (-0.040, -0.036, -0.032):
+        for ty in (-0.040, -0.032, -0.024, -0.016, -0.008):
             for al in np.radians([30, 37, 44]):
-                for lift in np.radians([5, 10]):
-                    p2, p3, p4 = thumb_front(tx, ty, al, lift)
-                    if thumb_off_screen([p2, p3, p4]) >= 0.0:
+                for lift in np.radians([4, 9]):
+                    p2, p3 = thumb_front(tx, ty, al, lift)
+                    if thumb_off_screen([p2 - nz(p3 - p2) * 0.01, p2, p3]) >= 0.0:
                         fronts.append((tx, ty, al, lift, p2))
     cands = []
     for ox in np.arange(-0.010, 0.0401, 0.004):
         for oy in np.arange(-0.070, 0.0301, 0.004):
-            for ang in np.radians([25, 30, 35, 40, 46, 52, 58]):
+            for ang in np.radians([35, 40, 46, 52]):          # steeper, and the fingers run up the back
                 g = Grip(ox, oy, ang)
-                for base_n in (0.012, 0.018, 0.024):
+                ovh = palm_overhang(g)
+                if ovh > 0.03:
+                    continue
+                # the palm's middle behind the case (not under it)
+                inn = 0.0
+                for s_ in (0.0, 0.02, 0.04):
+                    p = g.O - g.f * s_
+                    inn += max(0.0, abs(p[0]) - (HX - 0.008)) + max(0.0, abs(p[1]) - (HY - 0.008))
+                for base_n in (0.016, 0.026, 0.036):
                     b0 = thumb_base(g, base_n)
                     for tx, ty, al, lift, p2 in fronts:
                         d = np.linalg.norm(p2 - b0)
-                        if d > THUMB_MC + THUMB_L[0] - 0.001 or d < 0.03:
+                        if d > THUMB_MC + THUMB_L[0] - 0.001 or d < abs(THUMB_MC - THUMB_L[0]) + 0.006:
                             continue
                         # no S: from the root the thumb heads the way it points
                         u = np.array([math.sin(al), math.cos(al)])
                         if nz(p2[:2] - b0[:2]) @ u < 0.3:
                             continue
-                        moved = math.hypot(ox - GRIP0[0], oy - GRIP0[1]) / 0.01 + abs(ang - GRIP0[2]) / math.radians(10)
-                        cands.append((moved + abs(math.degrees(al) - 37) / 10, ox, oy, ang, (tx, ty, al, base_n, lift)))
+                        cands.append((ovh / 0.004 + inn / 0.004 + abs(math.degrees(al) - 37) / 10, ox, oy, ang, (tx, ty, al, base_n, lift)))
     cands.sort(key=lambda c: c[0])
     log("thumb candidates", len(cands))
     good = []
@@ -2158,8 +2385,12 @@ def place_hand(cl):
         th = solve_thumb(cl, g, c[4], coarse=True)
         if not thumb_ok(th):
             continue
-        good.append((c[0] + sum(b for b, _ in th[2][:3]) / 60, c))
-        if len(good) >= 120:
+        p1 = th[0][1]
+        # the knuckle just outside the left edge (the thumb's inside against
+        # it), about level with the front: not out in the air, not behind
+        kn = abs(p1[0] - (-HX - THUMB_R)) / 0.006 + abs(p1[2] - (ZF - 0.002)) / 0.008
+        good.append((c[0] + sum(b for b, _ in th[2][:2]) / 50 + kn, c))
+        if len(good) >= 160:
             break
     good.sort(key=lambda x: x[0])
     best = None
@@ -2168,9 +2399,12 @@ def place_hand(cl):
             g = Grip(c0[1], c0[2], c0[3])
             fingers, fs = solve_fingers(cl, g, extra)
             pen = 0.0
-            for pts, r, _ in fingers:
+            for pts, r, info in fingers:
                 for p in pts[1:]:
                     pen += max(0.0, p[1] + r * 0.6 - HY) * 1500      # nothing above the top
+                    if p[2] > ZF - 0.004:                          # nor over the bezel
+                        pen += max(0.0, BZ_RO + r + 0.001 - math.hypot(p[0] - SC[0], p[1] - SC[1])) * 3000
+                pen += sum(max(0.0, c - 0.002) for _, c in info) * 400    # resting on the case, not in the air
                 tip = pts[-1]
                 pen -= 1.0 if tip[0] > HX and tip[2] > ZB else 0.0  # a pad wrapped round the right side
             top = max(p[1] + r * 0.5 for pts, r, _ in fingers for p in pts[1:])
@@ -2179,8 +2413,10 @@ def place_hand(cl):
             sc = tscore - fs + pen
             if best is None or sc < best[0]:
                 best = (sc, c0[1:] + (extra,))
-    th = solve_thumb(cl, Grip(*best[1][:3]), best[1][3])
-    log("hand placement", best, "thumb bends", [round(b, 1) for b, _ in th[2]])
+    g = Grip(*best[1][:3])
+    th = solve_thumb(cl, g, best[1][3])
+    log("hand placement", best, "palm overhang %.1f mm" % (palm_overhang(g) * 1000),
+        "thumb bends", [round(b, 1) for b, _ in th[2]], "knuckle", np.round(th[0][1], 4))
     return (best[0],) + best[1]
 
 
@@ -2248,9 +2484,10 @@ def run_all():
     export(dob, os.path.join(OUT, "game", "radar_device.glb"), images=False)
     game_maps("radar_device", alb, nrm, orm)
     # ------------------------------------------------------------ hand
-    gh = glove_high(g, fingers, thumb, fa)
+    gh = glove_high(g, fingers, thumb, fa, cl)
     set_idc_fn(gh, lambda p: (ID["glove"], 0.0, 0.45))
-    glm = glove_low(gh, 1900)
+    ax = gauntlet_axis(g, fa)
+    glm = glove_low(gh, 1900, keep=lambda P: gauntlet_coords(P, g, ax)[0] < 0.036)   # under the sleeve from 0.024
     slm = sleeve_mesh(g, fa, False)[0]
     tpm = tape_mesh(g, fa, False)
     hand = Mesh().merge(glm).merge(slm).merge(tpm)
@@ -2502,10 +2739,10 @@ def main():
     log("thumb", [(round(a, 1), round(c * 1000, 2)) for a, c in thumb[2]], "tip", np.round(thumb[0][-1], 4))
     if STAGE == "hand":
         so = to_object(scr, "screen")
-        gh = glove_high(g, fingers, thumb, fa)
-        Vh = [("front", (0, -0.02, 0.5), (0, -0.04, 0)), ("back", (0, -0.02, -0.5), (0, -0.04, 0)),
-              ("left", (-0.5, -0.03, 0.05), (0, -0.04, 0)), ("right", (0.5, -0.03, 0.05), (0, -0.04, 0)),
-              ("thumb", (-0.12, -0.10, 0.25), (-0.03, -0.05, 0))]
+        gh = glove_high(g, fingers, thumb, fa, cl)
+        Vh = [("front", (-0.06, -0.02, 0.30), (-0.012, -0.03, 0)), ("thumb", (-0.17, -0.12, 0.20), (-0.025, -0.04, 0)),
+              ("left", (-0.32, -0.05, 0.02), (-0.03, -0.04, 0)), ("back", (0.0, -0.02, -0.45), (0, -0.04, 0)),
+              ("behind_below", (0.08, -0.30, -0.24), (-0.015, -0.04, -0.01))]
         clay_preview([dl, so, gh], os.path.join(OUT, "shape_hand_glove"), Vh, (600, 600), lens=60)
         return
     if STAGE == "shape":
@@ -2524,7 +2761,7 @@ def main():
             screws.merge(screw_head((sx, sy), ZB - DOOR_T + 0.0010, (0, 0, -1)))
         his["screws"] = to_object(screws, "hi_screws")
         so = to_object(scr, "screen")
-        gh = glove_high(g, fingers, thumb, fa)
+        gh = glove_high(g, fingers, thumb, fa, cl)
         gl = to_object(glove_low(gh, 1400), "glove_lo")
         slh = sleeve_high(g, fa)
         sll = to_object(sleeve_mesh(g, fa, False)[0], "sleeve_lo")
